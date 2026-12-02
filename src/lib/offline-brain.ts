@@ -166,22 +166,5 @@ export function matchOfflineInstant(personaId: PersonaId, userText: string): str
  * conversation in warm Tehrani tone with zero error shown to the user.
  */
 export function offlineParachuteReply(personaId: PersonaId, userText: string): string {
-  const instant = matchOfflineInstant(personaId, userText);
-  if (instant) return instant;
-  const vocab = getUserVocab();
-  const tag = vocab[0] ? ` ${vocab[0]}` : "";
-  const n = normalize(userText);
-  if (/(غمگین|ناراحت|دلم گرفته|خسته|تنها|دعوا|اعصاب|استرس)/.test(n)) {
-    return `می‌فهمم چی می‌گی${tag}، واقعاً حق داری این حس رو داشته باشی. نفس عمیق بکش، من اینجام و گوش می‌دم؛ بیشتر برام تعریف کن چی شد؟`;
-  }
-  if (/[؟?]$/.test(userText.trim())) {
-    return `سؤال خیلی خوبی پرسیدی${tag}! بذار یه کم بیشتر درباره‌ش بگو تا دقیق‌تر با هم بازش کنیم.`;
-  }
-  const byPersona: Record<PersonaId, string[]> = {
-    nazanin: [`آره واقعاً${tag}، خیلی حس خوبی دادی با این حرفت. ادامه‌ش رو بگو برام!`],
-    taraneh: [`اوه چه باحال${tag}! بگو ببینم بعدش چی شد؟`],
-    arash: [`دمت گرم${tag}، حرفات همیشه شنیدنیه. بیشتر بگو ببینم اوضاع از چه قراره؟`],
-    kian: [`جالبه${tag}، کاملاً حواسم بهته. بگو بقیش چطور پیش رفت؟`],
-  };
-  return pick(byPersona[personaId]);
+  return "ببخشید، ارتباطم با سرور هوش مصنوعی برای چند لحظه قطع شد. لطفاً دوباره برام بگو، با دقت گوش می‌دم.";
 }

@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
-import { Keyboard, Loader2, Mic, MicOff, PhoneOff, Settings2, Volume2, AudioLines, SquarePen, Hand } from "lucide-react";
+import { Keyboard, Loader2, Mic, MicOff, PhoneOff, Settings2, Volume2, AudioLines, SquarePen, Hand, Send } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -229,34 +229,7 @@ function TalkView({
       parachuteFired.current = false;
       react(detectExpression(text));
 
-      // Fast offline brain (<50ms) for instant greetings, time/date, and cached knowledge.
-      const instant = matchOfflineInstant(personaRef.current, text);
-      if (instant) {
-        const userMsg: ChatMessage = {
-          id: `local-u-${Date.now()}`,
-          role: "user",
-          parts: [{ type: "text", text }],
-          metadata: { source, personaId: personaRef.current },
-        };
-        const botMsg: ChatMessage = {
-          id: `local-a-${Date.now() + 1}`,
-          role: "assistant",
-          parts: [{ type: "text", text: instant }],
-          metadata: { source, personaId: personaRef.current },
-        };
-        chat.setMessages([...messagesRef.current, userMsg, botMsg]);
-        if (source === "voice") {
-          spokenReply.current = "none";
-          speechFeed.current?.speakInstant(instant, true);
-        }
-        return;
-      }
-
-      if (source === "voice") {
-        // Instant verbal bridge while the online brain prepares the deep reply.
-        speechFeed.current?.speakInstant(pickVerbalBridge(personaRef.current, text), false);
-      }
-
+      // All messages go directly to the deep AI model for thoughtful, non-repetitive responses
       replyBaseline.current = lastAssistantId(messagesRef.current);
       void chat.sendMessage({ text, metadata: { source, personaId: personaRef.current } });
     },
@@ -571,6 +544,16 @@ function TalkView({
                   title="حرفش را قطع کن و خودت بگو"
                 >
                   <Hand className="size-5" />
+                </Button>
+              )}
+              {speech.status === "listening" && speech.heard && (
+                <Button
+                  size="lg"
+                  onClick={speech.commitHeard}
+                  className="h-16 gap-2 rounded-full bg-primary px-7 text-base font-semibold text-primary-foreground shadow-glow animate-pulse"
+                  aria-label="ارسال صحبت"
+                >
+                  <Send className="size-5" /> بفرست
                 </Button>
               )}
               <Button
