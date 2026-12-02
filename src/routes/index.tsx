@@ -3,6 +3,7 @@ import { Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { HamdamLogo } from "@/components/brand/hamdam-logo";
+import { GoogleButton } from "@/components/companion/google-button";
 import { GuestButton } from "@/components/companion/guest-button";
 import { PhoneSignIn } from "@/components/companion/phone-sign-in";
 import { Button } from "@/components/ui/button";
@@ -73,7 +74,8 @@ function Landing() {
           {phoneMode ? (
             <PhoneSignIn onBack={() => setPhoneMode(false)} />
           ) : (
-            <>
+            <div className="frost-glass flex w-full flex-col items-center gap-3 rounded-3xl p-4">
+              <GoogleButton className="w-full" />
               <GuestButton className="w-full" />
               <Button
                 variant="ghost"
@@ -82,7 +84,7 @@ function Landing() {
               >
                 <Smartphone className="size-4" /> ورود با شماره موبایل
               </Button>
-            </>
+            </div>
           )}
         </div>
       </div>

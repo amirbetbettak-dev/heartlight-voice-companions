@@ -1,17 +1,19 @@
 // Browser-safe helpers that turn a streaming reply into speakable sentences.
+import { addColloquialDiacritics } from "@/lib/persian-diacritics";
 
 /** Strip markdown, emoji, links and odd spacing so the speech voice reads only words. */
 export function cleanForSpeech(text: string) {
-  return text
+  const cleaned = text
     .replace(/https?:\/\/\S+/g, "")
     .replace(/[*_#`>~|[\]]/g, "")
     .replace(/\p{Extended_Pictographic}/gu, "")
     .replace(/[\u200d\ufe0f]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  return addColloquialDiacritics(cleaned);
 }
 
-const LONG_CLAUSE = 110;
+const LONG_CLAUSE = 65;
 const SENTENCE_END = /[.!?؟…\n]+["'»)]*\s*/g;
 
 /**

@@ -49,10 +49,11 @@ export function browserSpeechSupported() {
 
 const isAndroidBrowser = () => typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
-/** Quiet time after the last heard word before the sentence is sent. */
-const END_OF_SPEECH_MS = 900;
-const END_OF_SPEECH_INTERIM_MS = 1400;
-const MAX_QUIET_RESTARTS = 40;
+/** Natural pause windows so short breaths never cut the user off (ChatGPT/Gemini-like). */
+const END_OF_SPEECH_MS = 1400;
+const END_OF_SPEECH_INTERIM_MS = 2200;
+/** WebAudio VAD threshold to detect when the user starts talking again without OS restart loops. */
+const VAD_SPEECH_THRESHOLD = 0.045;
 
 type Options = {
   personaId: string;
@@ -80,8 +81,11 @@ export function useSpeechChat(options: Options) {
   const session = useRef(0);
   const recognition = useRef<Recognition | null>(null);
   const nativeListening = useRef(false);
-  const restarts = useRef(0);
   const endTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const micStream = useRef<MediaStream | null>(null);
+  const micAnalyser = useRef<AnalyserNode | null>(null);
+  const micBuffer = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const vadInterval = useRef<ReturnType<typeof setInterval>>(undefined);
 
   const audioContext = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
@@ -101,8 +105,14 @@ export function useSpeechChat(options: Options) {
   }, []);
 
   // ---------- Hearing ----------
+  const stopVad = useCallback(() => {
+    clearInterval(vadInterval.current);
+    vadInterval.current = undefined;
+  }, []);
+
   const stopRecognition = useCallback(() => {
     clearTimeout(endTimer.current);
+    stopVad();
     session.current += 1;
     const rec = recognition.current;
     recognition.current = null;
@@ -123,7 +133,18 @@ export function useSpeechChat(options: Options) {
         .then(({ SpeechRecognition }) => SpeechRecognition.stop())
         .catch(() => {});
     }
-  }, []);
+  }, [stopVad]);
+
+  const closeMicStream = useCallback(() => {
+    stopVad();
+    micAnalyser.current = null;
+    micBuffer.current = null;
+    const stream = micStream.current;
+    micStream.current = null;
+    if (stream) {
+      for (const track of stream.getTracks()) track.stop();
+    }
+  }, [stopVad]);
 
   // ---------- Speaking ----------
   const stopSpeaking = useCallback(() => {
@@ -149,33 +170,56 @@ export function useSpeechChat(options: Options) {
     active.current = false;
     reply.current = null;
     stopRecognition();
+    closeMicStream();
     stopSpeaking();
     setHeard("");
     setStatus("idle");
-  }, [setStatus, stopRecognition, stopSpeaking]);
+  }, [closeMicStream, setStatus, stopRecognition, stopSpeaking]);
 
   const handleHeard = useCallback(
     (text: string) => {
-      restarts.current = 0;
       setStatus("thinking");
       latest.current.onUtterance(text);
     },
     [setStatus],
   );
 
-  const quietRestart = useCallback(
-    (again: () => void) => {
-      restarts.current += 1;
-      if (restarts.current > MAX_QUIET_RESTARTS) {
-        stop();
-        return;
-      }
+  /**
+   * Wait silently using the already-open WebAudio mic stream until the user actually speaks,
+   * then resume recognition once — completely eliminating the OS beep/restart loop.
+   */
+  const waitForVoiceActivity = useCallback(
+    (onSpeechDetected: () => void) => {
+      stopVad();
+      const node = micAnalyser.current;
+      const buf = micBuffer.current;
+      if (!node || !buf) return;
       const mySession = session.current;
-      setTimeout(() => {
-        if (active.current && statusRef.current === "listening" && session.current === mySession) again();
-      }, 250);
+      let hotFrames = 0;
+      vadInterval.current = setInterval(() => {
+        if (!active.current || statusRef.current !== "listening" || session.current !== mySession) {
+          stopVad();
+          return;
+        }
+        node.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (const value of buf) {
+          const c = (value - 128) / 128;
+          sum += c * c;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        if (rms > VAD_SPEECH_THRESHOLD) {
+          hotFrames += 1;
+          if (hotFrames >= 2) {
+            stopVad();
+            onSpeechDetected();
+          }
+        } else {
+          hotFrames = 0;
+        }
+      }, 90);
     },
-    [stop],
+    [stopVad],
   );
 
   const listenNative = useCallback(async () => {
@@ -201,7 +245,7 @@ export function useSpeechChat(options: Options) {
         setHeard(text);
         handleHeard(text);
       } else {
-        quietRestart(() => void listenNativeRef.current());
+        waitForVoiceActivity(() => void listenNativeRef.current());
       }
     } catch (error) {
       nativeListening.current = false;
@@ -217,11 +261,11 @@ export function useSpeechChat(options: Options) {
         latest.current.onError("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن.");
         stop();
       } else {
-        // No speech / no match / busy: keep listening hands-free.
-        quietRestart(() => void listenNativeRef.current());
+        // Wait silently via WebAudio VAD instead of hammering the OS recognizer.
+        waitForVoiceActivity(() => void listenNativeRef.current());
       }
     }
-  }, [handleHeard, quietRestart, setStatus, stop]);
+  }, [handleHeard, setStatus, stop, waitForVoiceActivity]);
   const listenNativeRef = useRef(listenNative);
   listenNativeRef.current = listenNative;
 
@@ -249,7 +293,7 @@ export function useSpeechChat(options: Options) {
       handleHeard(text);
     };
     rec.onspeechstart = () => {
-      restarts.current = 0;
+      stopVad();
     };
     rec.onresult = (event) => {
       finals = "";
@@ -288,7 +332,8 @@ export function useSpeechChat(options: Options) {
       }
       recognition.current = null;
       if (!active.current) return;
-      quietRestart(() => listenRef.current());
+      // Never loop-restart on silence: wait for real voice activity on the open WebAudio mic.
+      waitForVoiceActivity(() => listenRef.current());
     };
     recognition.current = rec;
     try {
@@ -297,7 +342,7 @@ export function useSpeechChat(options: Options) {
       latest.current.onError("میکروفون شروع نشد. دوباره امتحان کن.");
       stop();
     }
-  }, [handleHeard, quietRestart, setStatus, stop, stopRecognition]);
+  }, [handleHeard, setStatus, stop, stopRecognition, stopVad, waitForVoiceActivity]);
 
   const listen = useCallback(() => {
     if (!active.current) return;
@@ -405,10 +450,20 @@ export function useSpeechChat(options: Options) {
     listen();
   }, [listen]);
 
+  /** Speak an immediate short phrase (verbal bridge or instant offline answer) with zero wait. */
+  const speakInstant = useCallback(
+    (text: string, finishAfter = false) => {
+      if (!active.current || !text.trim()) return;
+      if (finishAfter) reply.current = { id: `instant-${Date.now()}`, offset: text.length, done: true };
+      queue.current.push({ text, audio: fetchAudio(text) });
+      void pump();
+    },
+    [fetchAudio, pump],
+  );
+
   const start = useCallback(() => {
     if (!browserSpeechSupported()) return false;
     active.current = true;
-    restarts.current = 0;
     noVoiceNoticed.current = false;
     ignoredReply.current = null;
     // Create and unlock audio playback inside the tap (required on iOS and in the Android app).
@@ -432,6 +487,30 @@ export function useSpeechChat(options: Options) {
       blip.start();
     } catch {
       // Without Web Audio, replies fall back to the device voice or captions.
+    }
+    // Open one persistent WebAudio mic stream for clean permission + silent VAD (no OS beeps).
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && !micStream.current) {
+      void navigator.mediaDevices
+        .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        .then((stream) => {
+          if (!active.current) {
+            for (const track of stream.getTracks()) track.stop();
+            return;
+          }
+          micStream.current = stream;
+          const ctx = audioContext.current;
+          if (ctx) {
+            const src = ctx.createMediaStreamSource(stream);
+            const node = ctx.createAnalyser();
+            node.fftSize = 256;
+            src.connect(node);
+            micAnalyser.current = node;
+            micBuffer.current = new Uint8Array(new ArrayBuffer(256));
+          }
+        })
+        .catch(() => {
+          // Recognition itself will surface permission errors if mic is denied.
+        });
     }
     if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
     listen();
@@ -479,6 +558,7 @@ export function useSpeechChat(options: Options) {
     start,
     stop,
     feedReply,
+    speakInstant,
     replyFailed,
     interrupt,
     speakerLevel,

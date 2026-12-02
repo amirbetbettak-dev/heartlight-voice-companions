@@ -26,16 +26,17 @@ function poseFor(state: FaceState, expression: FaceExpression): Pose {
   const base: Pose = { upper: 0, angle: 0, lower: 0, scale: 1, gazeX: 0, gazeY: 0, smile: 6 };
   const byExpression: Record<FaceExpression, Partial<Pose>> = {
     neutral: {},
-    happy: { lower: 30, smile: 14, scale: 1.02 },
+    happy: { lower: 30, smile: 15, scale: 1.04 },
+    playful: { lower: 22, smile: 17, scale: 1.06, gazeX: 8, angle: -8 },
     empathetic: { upper: 14, angle: 16, smile: -2, gazeY: 4 },
     concerned: { upper: 10, angle: -12, smile: 0 },
-    curious: { scale: 1.08, gazeX: -6, smile: 4 },
+    curious: { scale: 1.09, gazeX: -7, smile: 5 },
   };
   const byState: Record<FaceState, Partial<Pose>> = {
     idle: {},
     connecting: { gazeY: -6, upper: 6 },
-    listening: { scale: 1.06 },
-    thinking: { gazeX: 10, gazeY: -10, upper: 8, smile: 2 },
+    listening: { scale: 1.07, gazeY: -2 },
+    thinking: { gazeX: 10, gazeY: -10, upper: 6, smile: 4 },
     speaking: {},
   };
   return { ...base, ...byExpression[expression], ...byState[state] };
@@ -112,20 +113,31 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
   const eye = EYE[persona.eyeShape];
   const eyeScaleY = blink ? 0.08 : pose.scale + micPulse * 0.06;
   const eyeScaleX = pose.scale + micPulse * 0.04;
+  const headTilt =
+    state === "listening"
+      ? -6 - micPulse * 4
+      : state === "thinking"
+        ? 6
+        : expression === "playful"
+          ? -5
+          : expression === "curious"
+            ? 5
+            : 0;
+  const smirkOffset = expression === "playful" ? 6 : 0;
 
   // Mouth path: a smile curve that opens with speech loudness.
-  const open = mouth * 26;
-  const width = 64 + mouth * 10;
+  const open = mouth * 24;
+  const width = 58 + mouth * 12;
   const left = 150 - width / 2;
   const right = 150 + width / 2;
-  const y = 214;
+  const y = 212;
   const curve = pose.smile;
-  const mouthPath = `M ${left} ${y} Q 150 ${y + curve} ${right} ${y} Q 150 ${y + curve + open * 2} ${left} ${y} Z`;
+  const mouthPath = `M ${left} ${y + smirkOffset * 0.4} Q 150 ${y + curve} ${right} ${y - smirkOffset} Q 150 ${y + curve + open * 2} ${left} ${y + smirkOffset * 0.4} Z`;
 
   const uid = useId().replace(/:/g, "");
   const glowId = `face-glow-${uid}`;
   const shellId = `face-shell-${uid}`;
-  const showHalo = state === "listening" || state === "speaking" || state === "connecting";
+  const showHalo = state === "listening" || state === "speaking" || state === "connecting" || state === "thinking";
 
   return (
     <div
@@ -147,13 +159,19 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
           />
           {showHalo && (
             <div
-              className="absolute inset-[4%] rounded-[38%] border-2 border-glow/50"
-              style={{ animation: `halo-ripple ${state === "speaking" ? 1.2 : 2}s ease-out infinite` }}
+              className="absolute inset-[3%] rounded-[40%] border-2 border-glow/50"
+              style={{ animation: `halo-ripple ${state === "speaking" ? 1.1 : state === "thinking" ? 1.4 : 2}s ease-out infinite` }}
             />
           )}
         </>
       )}
-      <svg viewBox="0 0 300 300" className="relative h-full w-full drop-shadow-2xl">
+      <svg
+        viewBox="0 0 300 300"
+        className="relative h-full w-full drop-shadow-2xl"
+        style={{
+          animation: size !== "xs" ? "robot-float 4.2s ease-in-out infinite" : undefined,
+        }}
+      >
         <defs>
           <filter id={glowId} x="-50%" y="-50%" width="200%" height="200%">
             <feGaussianBlur stdDeviation="5" result="blur" />
@@ -167,16 +185,30 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
             <stop offset="1" stopColor="var(--face-shell)" />
           </linearGradient>
         </defs>
-        {/* Head shell and screen */}
-        <rect x="18" y="22" width="264" height="256" rx="96" fill={`url(#${shellId})`} />
-        <rect x="18.5" y="22.5" width="263" height="255" rx="95.5" fill="none" stroke="var(--glow)" strokeOpacity="0.35" />
-        <rect x="38" y="44" width="224" height="212" rx="80" fill="var(--face-screen)" />
-        {/* Antenna light */}
-        <circle cx="150" cy="30" r="5" fill="var(--glow)" filter={`url(#${glowId})`} opacity={state === "idle" ? 0.5 : 1} />
+        <g
+          style={{
+            transformOrigin: "150px 160px",
+            transform: `rotate(${headTilt}deg)`,
+            transition: "transform 480ms cubic-bezier(0.34, 1.4, 0.64, 1)",
+          }}
+        >
+          {/* Playful spring antenna */}
+          <path d="M 150 44 Q 156 26 150 18" fill="none" stroke="var(--face-shell-edge)" strokeWidth="6" strokeLinecap="round" />
+          <circle cx="150" cy="15" r="8" fill="var(--glow)" filter={`url(#${glowId})`} opacity={state === "idle" ? 0.65 : 1} />
+          {/* Cute side ear pods */}
+          <rect x="10" y="122" width="18" height="58" rx="9" fill={`url(#${shellId})`} stroke="var(--glow)" strokeOpacity="0.4" />
+          <rect x="272" y="122" width="18" height="58" rx="9" fill={`url(#${shellId})`} stroke="var(--glow)" strokeOpacity="0.4" />
+          {/* Head shell and frosted visor screen */}
+          <rect x="24" y="42" width="252" height="226" rx="88" fill={`url(#${shellId})`} />
+          <rect x="24.5" y="42.5" width="251" height="225" rx="87.5" fill="none" stroke="var(--glow)" strokeOpacity="0.45" />
+          <rect x="44" y="64" width="212" height="184" rx="72" fill="var(--face-screen)" />
+          {/* Icy glass sheen on visor */}
+          <path d="M 86 74 Q 150 66 214 74" fill="none" stroke="white" strokeOpacity="0.16" strokeWidth="4" strokeLinecap="round" />
 
         {[-1, 1].map((side) => {
-          const cx = 150 + side * 52;
-          const cy = 136;
+          const cx = 150 + side * 48;
+          const cy = 142;
+          const wink = expression === "playful" && side === 1 && !blink;
           return (
             <g
               key={side}
@@ -185,7 +217,7 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
                 transition: "transform 420ms cubic-bezier(0.34, 1.3, 0.64, 1)",
               }}
             >
-              <g className="face-part" style={{ transform: `scale(${eyeScaleX}, ${eyeScaleY})` }}>
+              <g className="face-part" style={{ transform: `scale(${eyeScaleX}, ${wink ? 0.16 : eyeScaleY})` }}>
                 <rect
                   x={-eye.w / 2}
                   y={-eye.h / 2}
@@ -196,6 +228,7 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
                   filter={`url(#${glowId})`}
                 />
                 <circle cx={-eye.w / 5} cy={-eye.h / 4.5} r={5} fill="var(--face-screen)" opacity="0.35" />
+                <circle cx={eye.w / 5} cy={-eye.h / 5} r={2.5} fill="white" opacity="0.65" />
                 {/* Upper lid tilts for empathy / concern */}
                 <rect
                   className="face-part"
@@ -223,13 +256,18 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
 
         {state === "thinking" ? (
           <g fill="var(--glow)" filter={`url(#${glowId})`}>
-            {[0, 1, 2].map((index) => (
-              <circle
+            {[0, 1, 2, 3, 4].map((index) => (
+              <rect
                 key={index}
-                cx={132 + index * 18}
-                cy={214}
-                r={5}
-                style={{ animation: `think-dot 1.1s ease-in-out ${index * 0.15}s infinite` }}
+                x={124 + index * 12}
+                y={200}
+                width={6}
+                height={24}
+                rx={3}
+                style={{
+                  transformOrigin: `${127 + index * 12}px 212px`,
+                  animation: `wave-pulse 1s ease-in-out ${index * 0.12}s infinite`,
+                }}
               />
             ))}
           </g>
@@ -251,6 +289,13 @@ export function RobotFace({ persona, state, expression, levels, textSpeaking, cl
             <ellipse cx="222" cy="190" rx="16" ry="8" />
           </g>
         )}
+        {expression === "playful" && (
+          <g fill="var(--glow)" opacity="0.22">
+            <ellipse cx="82" cy="192" rx="16" ry="8" />
+            <ellipse cx="218" cy="192" rx="16" ry="8" />
+          </g>
+        )}
+        </g>
       </svg>
     </div>
   );

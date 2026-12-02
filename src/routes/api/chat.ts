@@ -25,6 +25,7 @@ const bodySchema = z.object({
   text: z.string().trim().min(1).max(4000),
   conversationId: z.string().uuid(),
   source: z.enum(["text", "voice"]).optional(),
+  userVocab: z.array(z.string().max(40)).max(12).optional(),
 });
 
 const EMPTY_REPLY_ERROR = "پاسخی نیامد. دوباره امتحان کنید.";
@@ -85,9 +86,13 @@ async function handleChat(request: Request) {
     provider,
     provider.kind === "lovable" ? runIdFetch.fetch : undefined,
   );
+  const vocabHint =
+    parsed.data.userVocab && parsed.data.userVocab.length > 0
+      ? `\n\nتکیه‌کلام‌ها و واژه‌های خود کاربر (وقتی طبیعی بود یکی‌دوتا از این‌ها را در لحنت بیاور): ${parsed.data.userVocab.join("، ")}`
+      : "";
   const result = streamText({
     model,
-    instructions: textInstructions(persona, context.memory, source),
+    instructions: textInstructions(persona, context.memory, source) + vocabHint,
     messages: [...toModelMessages(context.history), { role: "user", content: parsed.data.text }],
     abortSignal: request.signal,
     // Inactivity limits, not a total deadline: give up only when the service goes silent.

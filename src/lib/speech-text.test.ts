@@ -9,7 +9,7 @@ describe("takeSpeakable", () => {
   it("speaks complete sentences and keeps the unfinished tail", () => {
     const pending = "سلام عزیزم! امروز چطور بود؟ بگو";
     const { speak, consumed } = takeSpeakable(pending, false);
-    expect(speak).toBe("سلام عزیزم! امروز چطور بود؟");
+    expect(speak).toBe("سلام عَزیزَم! امروز چِطور بود؟");
     expect(pending.slice(consumed)).toBe("بگو");
   });
   it("starts a long unfinished sentence at its last comma", () => {
@@ -19,7 +19,7 @@ describe("takeSpeakable", () => {
     expect(pending.slice(consumed)).toBe(" و تو هم");
   });
   it("speaks the remainder when the reply is done", () => {
-    expect(takeSpeakable("بگو ببینم", true)).toEqual({ speak: "بگو ببینم", consumed: 9 });
+    expect(takeSpeakable("بگو ببینم", true)).toEqual({ speak: "بِگو ببینم", consumed: 9 });
   });
 });
 

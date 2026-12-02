@@ -27,3 +27,9 @@
 - [ ] Hide the small "Edit with Lovable" badge — needs a Pro plan
 - [x] Much stronger warm Tehrani colloquial Persian: slang/phrase dictionary + sample chats per persona, ban bookish/Afghan/machine-translated wording; best free OpenRouter model for colloquial Persian
 - [x] Independent Android package id (ir.hamdam.companion) and updated GitHub APK build
+- [x] Voice mode overhaul: WebAudio VAD (no continuous OS restart beeping), natural pause handling, wave-pulse loader (remove thinking text), instant sentence TTS streaming
+- [x] Dual-brain engine: offline Persian knowledge bank (<50ms), instant verbal bridges, offline parachute fallback, user vocab learning & offline sync
+- [x] Redesigned lively mischievous robotic character with physics, blinking, head tilt, audio-synced lips, emotional expressions
+- [x] Automatic Tehrani colloquial diacritization for accurate TTS pronunciation
+- [x] Frost Glass (آب یخی) modern visual redesign
+- [x] Restore Google sign-in button alongside guest entry & clean mic permission request

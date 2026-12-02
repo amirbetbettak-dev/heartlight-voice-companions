@@ -26,10 +26,19 @@ import {
 } from "@/lib/companion-data";
 import { detectExpression, type FaceExpression } from "@/lib/emotion";
 import { refreshMemoryFn } from "@/lib/memory.functions";
+import {
+  getUserVocab,
+  learnUserVocab,
+  matchOfflineInstant,
+  offlineParachuteReply,
+  pickVerbalBridge,
+  syncOfflineMemory,
+} from "@/lib/offline-brain";
 import { getPersona, type PersonaId } from "@/lib/personas";
 import { cn } from "@/lib/utils";
 
 const CHAT_STALL_TIMEOUT_MS = 120_000;
+const PARACHUTE_TIMEOUT_MS = 9_500;
 
 export const Route = createFileRoute("/_authenticated/talk")({
   head: () => ({
@@ -132,6 +141,8 @@ function TalkView({
   // ---------- Text chat ----------
   const messagesRef = useRef<ChatMessage[]>([]);
   const chatRef = useRef<{ clearError: () => void } | null>(null);
+  const lastSentUserText = useRef<string>("");
+  const parachuteFired = useRef(false);
   // Last assistant message before the current request, so an old reply is never mistaken for the new one.
   const replyBaseline = useRef<string | null>(null);
   const transport = useMemo(
@@ -143,7 +154,7 @@ function TalkView({
           const text = last?.parts.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
           const source = last?.metadata?.source === "voice" ? "voice" : "text";
           return {
-            body: { text, conversationId, source },
+            body: { text, conversationId, source, userVocab: getUserVocab() },
             headers: { Authorization: `Bearer ${await accessToken()}` },
           };
         },
@@ -156,6 +167,10 @@ function TalkView({
     messages: conversation?.messages ?? [],
     transport,
     onFinish: () => {
+      const last = messagesRef.current[messagesRef.current.length - 1];
+      if (last?.role === "assistant" && lastSentUserText.current) {
+        syncOfflineMemory(personaRef.current, lastSentUserText.current, messageText(last));
+      }
       void queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey });
       void refreshMemoryFn({ data: {} }).catch(() => {});
     },
@@ -167,18 +182,23 @@ function TalkView({
         chatRef.current?.clearError();
         return;
       }
+      // Offline parachute: seamlessly complete the turn from the local brain without showing an error.
+      const fallback = offlineParachuteReply(personaRef.current, lastSentUserText.current);
+      const source = spokenReply.current !== "none" ? "voice" : "text";
+      chatRef.current?.clearError();
+      chat.setMessages([
+        ...messagesRef.current,
+        {
+          id: `offline-${Date.now()}`,
+          role: "assistant",
+          parts: [{ type: "text", text: fallback }],
+          metadata: { source, personaId: personaRef.current },
+        },
+      ]);
       if (spokenReply.current !== "none") {
         spokenReply.current = "none";
-        speechFeed.current?.replyFailed();
+        speechFeed.current?.speakInstant(fallback, true);
       }
-      let message = "ارسال پیام ممکن نشد. دوباره امتحان کنید.";
-      try {
-        const parsed = JSON.parse(error.message) as { error?: string };
-        if (parsed.error) message = parsed.error;
-      } catch {
-        if (error.message && !/fetch|network/i.test(error.message)) message = error.message;
-      }
-      toast.error(message);
     },
   });
 
@@ -204,7 +224,39 @@ function TalkView({
 
   const sendChat = useCallback(
     (text: string, source: "text" | "voice") => {
+      learnUserVocab(text);
+      lastSentUserText.current = text;
+      parachuteFired.current = false;
       react(detectExpression(text));
+
+      // Fast offline brain (<50ms) for instant greetings, time/date, and cached knowledge.
+      const instant = matchOfflineInstant(personaRef.current, text);
+      if (instant) {
+        const userMsg: ChatMessage = {
+          id: `local-u-${Date.now()}`,
+          role: "user",
+          parts: [{ type: "text", text }],
+          metadata: { source, personaId: personaRef.current },
+        };
+        const botMsg: ChatMessage = {
+          id: `local-a-${Date.now() + 1}`,
+          role: "assistant",
+          parts: [{ type: "text", text: instant }],
+          metadata: { source, personaId: personaRef.current },
+        };
+        chat.setMessages([...messagesRef.current, userMsg, botMsg]);
+        if (source === "voice") {
+          spokenReply.current = "none";
+          speechFeed.current?.speakInstant(instant, true);
+        }
+        return;
+      }
+
+      if (source === "voice") {
+        // Instant verbal bridge while the online brain prepares the deep reply.
+        speechFeed.current?.speakInstant(pickVerbalBridge(personaRef.current, text), false);
+      }
+
       replyBaseline.current = lastAssistantId(messagesRef.current);
       void chat.sendMessage({ text, metadata: { source, personaId: personaRef.current } });
     },
@@ -402,7 +454,7 @@ function TalkView({
     idle: "دکمه‌ی میکروفون را بزن تا حرف بزنیم",
     connecting: "در حال اتصال…",
     listening: userSpeaking || (speech.active && speech.heard) ? "دارم گوش می‌دم…" : "می‌شنوم، بگو…",
-    thinking: "دارم فکر می‌کنم…",
+    thinking: "",
     speaking: `${persona.name} داره حرف می‌زنه`,
   };
   let subtitle = inCall
@@ -425,7 +477,7 @@ function TalkView({
           <button
             type="button"
             onClick={() => openSettings("persona")}
-            className="flex items-center gap-2 rounded-full border border-border bg-card/60 py-1 pe-3 ps-1 backdrop-blur"
+            className="frost-pill flex items-center gap-2 rounded-full py-1 pe-3 ps-1"
             aria-label="تغییر شخصیت"
           >
             <RobotFace persona={persona} state="idle" expression="neutral" size="xs" className="w-9" />
@@ -476,9 +528,21 @@ function TalkView({
             className={cn(mode === "text" && "lg:w-[min(78vw,22rem)]")}
           />
           <div className={cn("flex min-h-16 flex-col items-center gap-2 text-center", mode === "text" && "hidden lg:flex")}>
-            <p className="text-sm font-medium text-muted-foreground" aria-live="polite">
-              {statusLabel[faceState]}
-            </p>
+            {faceState === "thinking" ? (
+              <div className="frost-pill flex items-center gap-1.5 rounded-full px-4 py-2" role="status" aria-label="در حال آماده‌سازی پاسخ">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <span
+                    key={i}
+                    className="h-4 w-1 rounded-full bg-glow"
+                    style={{ animation: `wave-pulse 0.9s ease-in-out ${i * 0.12}s infinite` }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm font-medium text-muted-foreground" aria-live="polite">
+                {statusLabel[faceState]}
+              </p>
+            )}
             {subtitle && <p className="line-clamp-2 max-w-md text-base leading-7 text-foreground/90">{subtitle}</p>}
           </div>
         </section>

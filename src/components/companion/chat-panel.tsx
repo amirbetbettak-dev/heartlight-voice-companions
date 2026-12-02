@@ -15,7 +15,6 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
 } from "@/components/ai-elements/prompt-input";
-import { Shimmer } from "@/components/ai-elements/shimmer";
 import { RobotFace } from "@/components/companion/robot-face";
 import type { ChatMessage } from "@/lib/companion-data";
 import type { Persona } from "@/lib/personas";
@@ -95,7 +94,15 @@ export function ChatPanel({ persona, messages, captions, status, onSend, onStop,
           {waiting && (
             <Message from="assistant">
               <MessageContent>
-                <Shimmer className="text-[15px]">{`${persona.name} داره فکر می‌کنه…`}</Shimmer>
+                <div className="flex items-center gap-1.5 py-1" role="status" aria-label="در حال آماده‌سازی پاسخ">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span
+                      key={i}
+                      className="h-4 w-1 rounded-full bg-glow"
+                      style={{ animation: `wave-pulse 0.95s ease-in-out ${i * 0.14}s infinite` }}
+                    />
+                  ))}
+                </div>
               </MessageContent>
             </Message>
           )}
@@ -104,7 +111,7 @@ export function ChatPanel({ persona, messages, captions, status, onSend, onStop,
       </Conversation>
       <div className="px-3 pb-safe pt-2">
         <PromptInput
-          className="rounded-2xl bg-card"
+          className="frost-glass rounded-2xl"
           onSubmit={({ text }) => {
             const value = text.trim();
             if (!value || busy) return;
