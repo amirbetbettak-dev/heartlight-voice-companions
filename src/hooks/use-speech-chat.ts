@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { pickPersianVoice, takeSpeakable } from "@/lib/speech-text";
+import { voiceLog } from "@/lib/voice-log";
 
 /**
  * Free voice conversation (no paid live session):
- * - hearing: the browser's SpeechRecognition, or Android's own recognizer inside the app (Capacitor plugin);
+ * - hearing: the browser's SpeechRecognition, or Android's own recognizer inside the app (Capacitor plugin,
+ *   live partial results so words appear while the user talks);
  * - thinking: the normal text chat (/api/chat);
  * - speaking: natural Persian neural voices from /api/tts, sentence by sentence, prefetched while the
  *   previous sentence plays. Falls back to the device's Persian voice, then to captions only.
+ * Every wait has a time limit, so the conversation always returns to listening (or to "tap to talk").
  */
-export type SpeechStatus = "idle" | "listening" | "thinking" | "speaking";
+export type SpeechStatus = "idle" | "listening" | "thinking" | "speaking" | "paused";
+/** auto: listens again by itself after each reply. ptt: the user taps to talk each turn. */
+export type ListenMode = "auto" | "ptt";
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
 type Recognition = {
@@ -20,12 +25,14 @@ type Recognition = {
   onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
   onspeechstart: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
 };
 type RecognitionCtor = new () => Recognition;
+type ListenerHandle = { remove: () => Promise<void> };
 
 type CapacitorGlobal = { isNativePlatform?: () => boolean; isPluginAvailable?: (name: string) => boolean };
 
@@ -49,16 +56,40 @@ export function browserSpeechSupported() {
 
 const isAndroidBrowser = () => typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
-/** Natural pause windows so short breaths never cut the user off (ChatGPT/Gemini-like). */
-const END_OF_SPEECH_MS = 1200;
-const END_OF_SPEECH_INTERIM_MS = 1600;
-/** WebAudio VAD threshold to detect when the user starts talking again without OS restart loops. */
-const VAD_SPEECH_THRESHOLD = 0.012;
+export const VOICE_TIMINGS = {
+  /** Silence after a final phrase before the turn is sent (short breaths never cut the user off). */
+  endOfSpeechMs: 1300,
+  /** Silence after an unfinished phrase before the turn is sent. */
+  endOfSpeechInterimMs: 1700,
+  /** Android: silence after the last live words before the turn is sent. */
+  nativeSilenceMs: 1500,
+  /** Android: wait for the final words after the recognizer reports it stopped. */
+  nativeFinalGraceMs: 700,
+  /** Android: how often to check whether the recognizer is still running (its errors are silent). */
+  nativePollMs: 1500,
+  /** No sign of life from the recognizer for this long: restart it quietly. */
+  listenWatchdogMs: 15_000,
+  /** No reply progress for this long: give up and listen again. */
+  thinkingWatchdogMs: 45_000,
+  /** No playback progress for this long: give up and listen again. */
+  speakingWatchdogMs: 30_000,
+  /** A sentence's voice that takes longer than this is skipped to the device voice/captions. */
+  audioFetchMs: 8_000,
+  /** Extra time after a sentence's length before playback is considered finished anyway. */
+  speakSlackMs: 2_500,
+  /** Empty listening rounds in a row before pausing (stops any beep/restart loop). */
+  maxEmptySessions: 3,
+  /** Microphone loudness that counts as the user talking over the companion. */
+  bargeInLevel: 0.12,
+  bargeInFrames: 5,
+  bargeInGraceMs: 450,
+};
 
 type Options = {
   personaId: string;
   gender: "female" | "male";
   tuning: { pitch: number; rate: number };
+  mode: ListenMode;
   getToken: () => Promise<string>;
   /** The user finished a sentence: send it to the chat. */
   onUtterance: (text: string) => void;
@@ -69,9 +100,19 @@ type Options = {
 
 type QueueItem = { text: string; audio: Promise<AudioBuffer | null> };
 
+function rms(node: AnalyserNode, buf: Uint8Array<ArrayBuffer>) {
+  node.getByteTimeDomainData(buf);
+  let sum = 0;
+  for (const value of buf) {
+    const c = (value - 128) / 128;
+    sum += c * c;
+  }
+  return Math.sqrt(sum / buf.length);
+}
+
 export function useSpeechChat(options: Options) {
   const [status, setStatusState] = useState<SpeechStatus>("idle");
-  const [heard, setHeard] = useState("");
+  const [heard, setHeardState] = useState("");
   const heardRef = useRef("");
   const [playingAudio, setPlayingAudio] = useState(false);
   const statusRef = useRef<SpeechStatus>("idle");
@@ -80,13 +121,25 @@ export function useSpeechChat(options: Options) {
 
   const active = useRef(false);
   const session = useRef(0);
+  const emptySessions = useRef(0);
+  const lastActivity = useRef(0);
+  const thinkingSince = useRef(0);
   const recognition = useRef<Recognition | null>(null);
   const nativeListening = useRef(false);
+  const nativeHandles = useRef<ListenerHandle[]>([]);
+  const nativeStopping = useRef<Promise<void>>(Promise.resolve());
+  const nativePermissionOk = useRef(false);
   const endTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pollTimer = useRef<ReturnType<typeof setInterval>>(undefined);
+  const watchdog = useRef<ReturnType<typeof setInterval>>(undefined);
   const micStream = useRef<MediaStream | null>(null);
   const micAnalyser = useRef<AnalyserNode | null>(null);
   const micBuffer = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const vadInterval = useRef<ReturnType<typeof setInterval>>(undefined);
+  const vadWaiting = useRef(false);
+  const bargeInterval = useRef<ReturnType<typeof setInterval>>(undefined);
+  const bargeStream = useRef<MediaStream | null>(null);
 
   const audioContext = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
@@ -101,18 +154,30 @@ export function useSpeechChat(options: Options) {
   const ignoredReply = useRef<string | null>(null);
 
   const setStatus = useCallback((next: SpeechStatus) => {
+    if (statusRef.current !== next) voiceLog(`status:${next}`);
     statusRef.current = next;
     setStatusState(next);
   }, []);
+  const setHeard = useCallback((text: string) => {
+    heardRef.current = text;
+    setHeardState(text);
+  }, []);
+  const touch = () => {
+    lastActivity.current = Date.now();
+  };
 
   // ---------- Hearing ----------
   const stopVad = useCallback(() => {
     clearInterval(vadInterval.current);
     vadInterval.current = undefined;
+    vadWaiting.current = false;
   }, []);
 
-  const stopRecognition = useCallback(() => {
+  /** End the current listening round (any recognizer), without changing the status. */
+  const endHearing = useCallback(() => {
     clearTimeout(endTimer.current);
+    clearTimeout(retryTimer.current);
+    clearInterval(pollTimer.current);
     stopVad();
     session.current += 1;
     const rec = recognition.current;
@@ -121,6 +186,7 @@ export function useSpeechChat(options: Options) {
       rec.onresult = null;
       rec.onend = null;
       rec.onerror = null;
+      rec.onstart = null;
       rec.onspeechstart = null;
       try {
         rec.abort();
@@ -128,9 +194,12 @@ export function useSpeechChat(options: Options) {
         // Already stopped.
       }
     }
+    const handles = nativeHandles.current;
+    nativeHandles.current = [];
+    for (const handle of handles) void handle.remove().catch(() => {});
     if (nativeListening.current) {
       nativeListening.current = false;
-      void import("@capacitor-community/speech-recognition")
+      nativeStopping.current = import("@capacitor-community/speech-recognition")
         .then(({ SpeechRecognition }) => SpeechRecognition.stop())
         .catch(() => {});
     }
@@ -142,10 +211,17 @@ export function useSpeechChat(options: Options) {
     micBuffer.current = null;
     const stream = micStream.current;
     micStream.current = null;
-    if (stream) {
-      for (const track of stream.getTracks()) track.stop();
-    }
+    if (stream) for (const track of stream.getTracks()) track.stop();
   }, [stopVad]);
+
+  // ---------- Talking over the companion ----------
+  const stopBargeIn = useCallback(() => {
+    clearInterval(bargeInterval.current);
+    bargeInterval.current = undefined;
+    const stream = bargeStream.current;
+    bargeStream.current = null;
+    if (stream) for (const track of stream.getTracks()) track.stop();
+  }, []);
 
   // ---------- Speaking ----------
   const stopSpeaking = useCallback(() => {
@@ -153,6 +229,7 @@ export function useSpeechChat(options: Options) {
     queue.current = [];
     busy.current = false;
     clearTimeout(silentTimer.current);
+    stopBargeIn();
     const source = currentSource.current;
     currentSource.current = null;
     if (source) {
@@ -165,243 +242,376 @@ export function useSpeechChat(options: Options) {
     }
     setPlayingAudio(false);
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
-  }, []);
+  }, [stopBargeIn]);
 
   const stop = useCallback(() => {
+    if (active.current) voiceLog("stop");
     active.current = false;
     reply.current = null;
-    stopRecognition();
+    clearInterval(watchdog.current);
+    endHearing();
     closeMicStream();
     stopSpeaking();
-    setHeard(""); heardRef.current = "";
+    setHeard("");
     setStatus("idle");
-  }, [closeMicStream, setStatus, stopRecognition, stopSpeaking]);
+  }, [closeMicStream, endHearing, setHeard, setStatus, stopSpeaking]);
 
-  const handleHeard = useCallback(
+  const pause = useCallback(
+    (reason: string) => {
+      if (!active.current) return;
+      endHearing();
+      voiceLog("listen:paused", reason);
+      setStatus("paused");
+    },
+    [endHearing, setStatus],
+  );
+
+  const finishHeard = useCallback(
     (text: string) => {
+      if (!active.current) return;
+      emptySessions.current = 0;
+      endHearing();
+      thinkingSince.current = Date.now();
       setStatus("thinking");
+      voiceLog("send", text);
       latest.current.onUtterance(text);
     },
-    [setStatus],
+    [endHearing, setStatus],
   );
 
-  /**
-   * Wait silently using the already-open WebAudio mic stream until the user actually speaks,
-   * then resume recognition once — completely eliminating the OS beep/restart loop.
-   */
-  const waitForVoiceActivity = useCallback(
-    (onSpeechDetected: () => void) => {
-      stopVad();
-      const node = micAnalyser.current;
-      const buf = micBuffer.current;
-      const mySession = session.current;
+  const listenRef = useRef<(manual?: boolean) => void>(() => {});
 
-      // If WebAudio analyser is not available or not ready, fallback to timer
-      if (!node || !buf) {
-        setTimeout(() => {
-          if (active.current && statusRef.current === "listening" && session.current === mySession) {
-            onSpeechDetected();
-          }
-        }, 300);
+  /** Wait on the open browser microphone until the user actually speaks, then listen again (no restart loop). */
+  const waitForVoiceActivity = useCallback(() => {
+    stopVad();
+    const node = micAnalyser.current;
+    const buf = micBuffer.current;
+    if (!node || !buf) return false;
+    const mySession = session.current;
+    const startedAt = Date.now();
+    vadWaiting.current = true;
+    let hotFrames = 0;
+    vadInterval.current = setInterval(() => {
+      if (!active.current || session.current !== mySession) return stopVad();
+      if (Date.now() - startedAt > 30_000) {
+        stopVad();
+        pauseRef.current("long silence");
         return;
       }
-
-      // Safety timeout: automatically re-arm within 2 seconds if silence continues, so listening never hangs
-      const safetyTimer = setTimeout(() => {
+      hotFrames = rms(node, buf) > 0.02 ? hotFrames + 1 : 0;
+      if (hotFrames >= 2) {
         stopVad();
-        if (active.current && statusRef.current === "listening" && session.current === mySession) {
-          onSpeechDetected();
-        }
-      }, 2000);
+        voiceLog("vad:voice");
+        listenRef.current(true);
+      }
+    }, 80);
+    return true;
+  }, [stopVad]);
+  const pauseRef = useRef(pause);
+  pauseRef.current = pause;
 
-      let hotFrames = 0;
-      vadInterval.current = setInterval(() => {
-        if (!active.current || statusRef.current !== "listening" || session.current !== mySession) {
-          clearTimeout(safetyTimer);
-          stopVad();
+  /** A listening round ended without words. Quietly try again, but never loop forever. */
+  const sessionEmpty = useCallback(
+    (reason: string) => {
+      if (!active.current) return;
+      endHearing();
+      if (latest.current.mode === "ptt") {
+        pause(`no words (${reason})`);
+        return;
+      }
+      if (!nativeRecognitionAvailable() && waitForVoiceActivity()) {
+        voiceLog("listen:waiting-for-voice", reason);
+        return;
+      }
+      emptySessions.current += 1;
+      voiceLog("listen:empty", `${reason} #${emptySessions.current}`);
+      if (emptySessions.current >= VOICE_TIMINGS.maxEmptySessions) {
+        pause("too many silent rounds");
+        return;
+      }
+      const mySession = session.current;
+      retryTimer.current = setTimeout(() => {
+        if (active.current && session.current === mySession) listenRef.current(true);
+      }, 250 * emptySessions.current);
+    },
+    [endHearing, pause, waitForVoiceActivity],
+  );
+
+  const recognitionFailed = useCallback(
+    (message: string, fatal: boolean) => {
+      voiceLog("error:recognition", message);
+      if (fatal) {
+        latest.current.onError(message);
+        stop();
+      } else {
+        latest.current.onError(message);
+        pause("recognition error");
+      }
+    },
+    [pause, stop],
+  );
+
+  const listenNative = useCallback(
+    async (mySession: number) => {
+      const current = () => active.current && session.current === mySession;
+      try {
+        const { SpeechRecognition } = await import("@capacitor-community/speech-recognition");
+        if (!nativePermissionOk.current) {
+          let permission = await SpeechRecognition.checkPermissions();
+          if (permission.speechRecognition !== "granted") permission = await SpeechRecognition.requestPermissions();
+          voiceLog("mic:permission", permission.speechRecognition);
+          if (permission.speechRecognition !== "granted") {
+            recognitionFailed("اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.", true);
+            return;
+          }
+          nativePermissionOk.current = true;
+        }
+        await nativeStopping.current;
+        if (!current()) return;
+        let text = "";
+        let done = false;
+        const finish = (why: string) => {
+          if (done || !current()) return;
+          done = true;
+          if (text.trim()) finishHeard(text.trim());
+          else sessionEmpty(why);
+        };
+        const partial = await SpeechRecognition.addListener("partialResults", (data) => {
+          if (!current()) return;
+          const words = data.matches?.[0]?.trim();
+          if (!words) return;
+          touch();
+          if (words !== text) voiceLog("heard", words);
+          text = words;
+          setHeard(words);
+          clearTimeout(endTimer.current);
+          endTimer.current = setTimeout(() => finish("silence"), VOICE_TIMINGS.nativeSilenceMs);
+        });
+        const state = await SpeechRecognition.addListener("listeningState", (data) => {
+          if (!current()) return;
+          touch();
+          voiceLog(`recognizer:${data.status}`);
+          if (data.status === "stopped") {
+            clearTimeout(endTimer.current);
+            endTimer.current = setTimeout(() => finish("recognizer stopped"), VOICE_TIMINGS.nativeFinalGraceMs);
+          }
+        });
+        nativeHandles.current.push(partial, state);
+        if (!current()) {
+          void partial.remove();
+          void state.remove();
           return;
         }
-        node.getByteTimeDomainData(buf);
-        let sum = 0;
-        for (const value of buf) {
-          const c = (value - 128) / 128;
-          sum += c * c;
-        }
-        const rms = Math.sqrt(sum / buf.length);
-        if (rms > VAD_SPEECH_THRESHOLD) {
-          hotFrames += 1;
-          if (hotFrames >= 2) {
-            clearTimeout(safetyTimer);
-            stopVad();
-            onSpeechDetected();
-          }
+        nativeListening.current = true;
+        touch();
+        await SpeechRecognition.start({ language: "fa-IR", maxResults: 1, partialResults: true, popup: false });
+        if (!current()) return;
+        voiceLog("recognizer:start", "native live");
+        // With live results the recognizer's own errors never reach the app: check that it still runs.
+        let checking = false;
+        pollTimer.current = setInterval(() => {
+          if (!current()) return clearInterval(pollTimer.current);
+          if (checking) return;
+          checking = true;
+          void SpeechRecognition.isListening()
+            .then(({ listening }) => {
+              if (!listening && current() && !done) {
+                clearInterval(pollTimer.current);
+                nativeListening.current = false;
+                clearTimeout(endTimer.current);
+                endTimer.current = setTimeout(() => finish("recognizer ended"), VOICE_TIMINGS.nativeFinalGraceMs);
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              checking = false;
+            });
+        }, VOICE_TIMINGS.nativePollMs);
+      } catch (error) {
+        nativeListening.current = false;
+        if (!current()) return;
+        const message = error instanceof Error ? error.message : String(error);
+        voiceLog("error:native", message);
+        if (/permission/i.test(message)) {
+          recognitionFailed("اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.", true);
+        } else if (/not available|unavailable/i.test(message)) {
+          recognitionFailed("تشخیص گفتار روی این گوشی فعال نیست. برنامه‌ی Google را نصب یا به‌روز کن.", true);
+        } else if (/network/i.test(message)) {
+          recognitionFailed("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن و دوباره بزن.", false);
         } else {
-          hotFrames = 0;
+          sessionEmpty(`native error: ${message}`);
         }
-      }, 80);
+      }
     },
-    [stopVad],
+    [finishHeard, recognitionFailed, sessionEmpty, setHeard],
   );
 
-  const listenNative = useCallback(async () => {
-    const mySession = session.current;
-    setHeard(""); heardRef.current = "";
-    setStatus("listening");
-    try {
-      const { SpeechRecognition } = await import("@capacitor-community/speech-recognition");
-      let permission = await SpeechRecognition.checkPermissions();
-      if (permission.speechRecognition !== "granted") permission = await SpeechRecognition.requestPermissions();
-      if (permission.speechRecognition !== "granted") {
-        latest.current.onError("اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.");
-        stop();
-        return;
-      }
-      if (session.current !== mySession || !active.current) return;
-      nativeListening.current = true;
-      const result = await SpeechRecognition.start({ language: "fa-IR", maxResults: 1, partialResults: false, popup: false });
-      nativeListening.current = false;
-      if (session.current !== mySession || !active.current) return;
-      const text = result?.matches?.[0]?.trim() ?? "";
-      if (text) {
+  const listenWeb = useCallback(
+    (mySession: number) => {
+      const Ctor = recognitionCtor();
+      if (!Ctor) return;
+      const rec = new Ctor();
+      rec.lang = "fa-IR";
+      // Continuous keeps one microphone session open on desktop instead of restarting every few seconds.
+      // Android Chrome repeats words in continuous mode, so it uses single-utterance sessions.
+      rec.continuous = !isAndroidBrowser();
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      let finals = "";
+      let interim = "";
+      const words = () => `${finals} ${interim}`.replace(/\s+/g, " ").trim();
+      const finish = () => {
+        if (recognition.current !== rec || session.current !== mySession) return;
+        const text = words();
+        if (text) finishHeard(text);
+      };
+      rec.onstart = () => {
+        touch();
+        voiceLog("recognizer:start", "web");
+      };
+      rec.onspeechstart = () => touch();
+      rec.onresult = (event) => {
+        touch();
+        finals = "";
+        interim = "";
+        for (let index = 0; index < event.results.length; index += 1) {
+          const result = event.results[index]!;
+          if (result.isFinal) finals += ` ${result[0].transcript}`;
+          else interim += ` ${result[0].transcript}`;
+        }
+        const text = words();
+        if (text !== heardRef.current) voiceLog("heard", text);
         setHeard(text);
-        heardRef.current = text;
-        handleHeard(text);
-      } else {
-        // Silence on native: seamlessly restart after brief pause so it keeps listening
-        if (active.current && session.current === mySession) {
-          setTimeout(() => {
-            if (active.current && session.current === mySession && statusRef.current === "listening") {
-              void listenNativeRef.current();
-            }
-          }, 350);
+        // Our own end-of-speech detection: send soon after the user pauses instead of waiting for the browser.
+        clearTimeout(endTimer.current);
+        endTimer.current = setTimeout(
+          finish,
+          interim.trim() ? VOICE_TIMINGS.endOfSpeechInterimMs : VOICE_TIMINGS.endOfSpeechMs,
+        );
+      };
+      rec.onerror = (event) => {
+        if (recognition.current !== rec) return;
+        if (event.error === "no-speech" || event.error === "aborted") {
+          voiceLog("recognizer:error", event.error);
+          return; // onend follows.
         }
-      }
-    } catch (error) {
-      nativeListening.current = false;
-      if (session.current !== mySession || !active.current) return;
-      const message = error instanceof Error ? error.message : String(error);
-      if (/permission/i.test(message)) {
-        latest.current.onError("اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.");
-        stop();
-      } else if (/not available|unavailable/i.test(message)) {
-        latest.current.onError("تشخیص گفتار روی این گوشی فعال نیست. برنامه‌ی Google را نصب یا به‌روز کن.");
-        stop();
-      } else if (/network/i.test(message)) {
-        latest.current.onError("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن.");
-        stop();
-      } else {
-        // Transient error or pause on native: retry after a short pause
-        if (active.current && session.current === mySession) {
-          setTimeout(() => {
-            if (active.current && session.current === mySession && statusRef.current === "listening") {
-              void listenNativeRef.current();
-            }
-          }, 500);
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          recognitionFailed("اجازه‌ی میکروفون داده نشده. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.", true);
+        } else if (event.error === "language-not-supported") {
+          recognitionFailed("این مرورگر تشخیص گفتار فارسی ندارد. با Chrome امتحان کن، یا بنویس.", true);
+        } else if (event.error === "network") {
+          recognitionFailed("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن و دوباره بزن.", false);
+        } else if (event.error === "audio-capture") {
+          recognitionFailed("میکروفون پیدا نشد یا برنامه‌ی دیگری از آن استفاده می‌کند.", false);
+        } else {
+          voiceLog("recognizer:error", event.error);
         }
+      };
+      rec.onend = () => {
+        if (recognition.current !== rec) return;
+        voiceLog("recognizer:end");
+        if (words()) finish();
+        else sessionEmpty("silence");
+      };
+      recognition.current = rec;
+      touch();
+      try {
+        rec.start();
+      } catch (error) {
+        voiceLog("error:recognizer-start", String(error));
+        sessionEmpty("start failed");
       }
-    }
-  }, [handleHeard, setStatus, stop]);
-  const listenNativeRef = useRef(listenNative);
-  listenNativeRef.current = listenNative;
+    },
+    [finishHeard, recognitionFailed, sessionEmpty, setHeard],
+  );
 
-  const listenWeb = useCallback(() => {
-    const Ctor = recognitionCtor();
-    if (!Ctor) return;
-    setHeard(""); heardRef.current = "";
-    setStatus("listening");
-    const rec = new Ctor();
-    rec.lang = "fa-IR";
-    // Continuous keeps one microphone session open on desktop instead of restarting every few seconds.
-    // Android Chrome repeats words in continuous mode, so it uses single-utterance sessions.
-    rec.continuous = !isAndroidBrowser();
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    let finals = "";
-    let interim = "";
-    let sent = false;
-    const finish = () => {
-      clearTimeout(endTimer.current);
-      const text = `${finals} ${interim}`.replace(/\s+/g, " ").trim();
-      if (sent || !text || recognition.current !== rec) return;
-      sent = true;
-      stopRecognition();
-      handleHeard(text);
-    };
-    rec.onspeechstart = () => {
-      stopVad();
-    };
-    rec.onresult = (event) => {
-      finals = "";
-      interim = "";
-      for (let index = 0; index < event.results.length; index += 1) {
-        const result = event.results[index]!;
-        if (result.isFinal) finals += ` ${result[0].transcript}`;
-        else interim += ` ${result[0].transcript}`;
-      }
-      const combinedText = `${finals} ${interim}`.replace(/\s+/g, " ").trim(); setHeard(combinedText); heardRef.current = combinedText;
-      // Our own end-of-speech detection: send soon after the user pauses instead of waiting for the browser.
-      clearTimeout(endTimer.current);
-      endTimer.current = setTimeout(finish, interim.trim() ? END_OF_SPEECH_INTERIM_MS : END_OF_SPEECH_MS);
-    };
-    rec.onerror = (event) => {
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        latest.current.onError("اجازه‌ی میکروفون داده نشده. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.");
-        stop();
-      } else if (event.error === "network") {
-        latest.current.onError("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن.");
-        stop();
-      } else if (event.error === "language-not-supported") {
-        latest.current.onError("این مرورگر تشخیص گفتار فارسی ندارد. با Chrome امتحان کن، یا بنویس.");
-        stop();
-      } else if (event.error === "audio-capture") {
-        latest.current.onError("میکروفون پیدا نشد یا برنامه‌ی دیگری از آن استفاده می‌کند.");
-        stop();
-      }
-      // "no-speech" / "aborted": onend restarts listening.
-    };
-    rec.onend = () => {
-      if (recognition.current !== rec) return;
-      if (`${finals} ${interim}`.trim()) {
-        finish();
+  /** Start a listening round. Without `manual`, push-to-talk mode waits for a tap instead. */
+  const listen = useCallback(
+    (manual = false) => {
+      if (!active.current) return;
+      endHearing();
+      stopBargeIn();
+      setHeard("");
+      if (!manual && latest.current.mode === "ptt") {
+        pause("push to talk");
         return;
       }
-      recognition.current = null;
-      if (!active.current) return;
-      // Never loop-restart on silence: wait for real voice activity on the open WebAudio mic.
-      waitForVoiceActivity(() => listenRef.current());
-    };
-    recognition.current = rec;
-    try {
-      rec.start();
-    } catch {
-      latest.current.onError("میکروفون شروع نشد. دوباره امتحان کن.");
-      stop();
-    }
-  }, [handleHeard, setStatus, stop, stopRecognition, stopVad, waitForVoiceActivity]);
-
-  const listen = useCallback(() => {
-    if (!active.current) return;
-    stopRecognition();
-    if (nativeRecognitionAvailable()) void listenNative();
-    else listenWeb();
-  }, [listenNative, listenWeb, stopRecognition]);
-  const listenRef = useRef(listen);
+      setStatus("listening");
+      touch();
+      const mySession = session.current;
+      if (nativeRecognitionAvailable()) void listenNative(mySession);
+      else listenWeb(mySession);
+    },
+    [endHearing, listenNative, listenWeb, pause, setHeard, setStatus, stopBargeIn],
+  );
   listenRef.current = listen;
 
   const fetchAudio = useCallback(async (text: string): Promise<AudioBuffer | null> => {
     const ctx = audioContext.current;
     if (!ctx) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), VOICE_TIMINGS.audioFetchMs);
     try {
       const response = await fetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json", Authorization: `Bearer ${await latest.current.getToken()}` },
         body: JSON.stringify({ text, personaId: latest.current.personaId }),
+        signal: controller.signal,
       });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        voiceLog("error:tts", `HTTP ${response.status}`);
+        return null;
+      }
       return await ctx.decodeAudioData(await response.arrayBuffer());
-    } catch {
+    } catch (error) {
+      voiceLog("error:tts", controller.signal.aborted ? "timed out" : String(error));
       return null;
+    } finally {
+      clearTimeout(timer);
     }
+  }, []);
+
+  const interruptRef = useRef<(why: string) => void>(() => {});
+
+  /** While the companion talks, listen on the microphone; a sustained voice cuts it off. */
+  const startBargeIn = useCallback(() => {
+    if (bargeInterval.current) return;
+    const begin = (node: AnalyserNode, buf: Uint8Array<ArrayBuffer>) => {
+      const gen = generation.current;
+      const startedAt = Date.now();
+      let hot = 0;
+      bargeInterval.current = setInterval(() => {
+        if (!active.current || gen !== generation.current || statusRef.current !== "speaking") return;
+        if (Date.now() - startedAt < VOICE_TIMINGS.bargeInGraceMs) return;
+        hot = rms(node, buf) > VOICE_TIMINGS.bargeInLevel ? hot + 1 : 0;
+        if (hot >= VOICE_TIMINGS.bargeInFrames) interruptRef.current("user talked over");
+      }, 70);
+    };
+    if (micAnalyser.current && micBuffer.current) {
+      begin(micAnalyser.current, micBuffer.current);
+      return;
+    }
+    // Android app: the native recognizer is off while the companion talks, so borrow the mic briefly.
+    if (!nativeRecognitionAvailable() || !navigator.mediaDevices?.getUserMedia || !audioContext.current) return;
+    const gen = generation.current;
+    bargeInterval.current = setInterval(() => {}, 1000);
+    void navigator.mediaDevices
+      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      .then((stream) => {
+        const ctx = audioContext.current;
+        if (!active.current || gen !== generation.current || statusRef.current !== "speaking" || !ctx) {
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+        clearInterval(bargeInterval.current);
+        bargeInterval.current = undefined;
+        bargeStream.current = stream;
+        const node = ctx.createAnalyser();
+        node.fftSize = 256;
+        ctx.createMediaStreamSource(stream).connect(node);
+        begin(node, new Uint8Array(new ArrayBuffer(256)));
+      })
+      .catch((error) => voiceLog("barge-in:unavailable", String(error)));
   }, []);
 
   const pump = useCallback(async () => {
@@ -410,22 +620,29 @@ export function useSpeechChat(options: Options) {
     if (!item) {
       if (reply.current?.done) {
         reply.current = null;
+        voiceLog("speak:done");
         listen();
       }
       return;
     }
     busy.current = true;
     const gen = generation.current;
+    let advanced = false;
     const next = () => {
-      if (gen !== generation.current) return;
+      if (gen !== generation.current || advanced) return;
+      advanced = true;
+      clearTimeout(silentTimer.current);
       busy.current = false;
       currentSource.current = null;
       setPlayingAudio(false);
+      touch();
       void pumpRef.current();
     };
     const buffer = await item.audio;
     if (gen !== generation.current || !active.current) return;
+    touch();
     setStatus("speaking");
+    startBargeIn();
 
     const ctx = audioContext.current;
     if (buffer && ctx && analyser.current) {
@@ -436,7 +653,9 @@ export function useSpeechChat(options: Options) {
       source.onended = next;
       currentSource.current = source;
       setPlayingAudio(true);
+      voiceLog("speak:play", item.text.slice(0, 60));
       source.start();
+      silentTimer.current = setTimeout(next, buffer.duration * 1000 + VOICE_TIMINGS.speakSlackMs);
       return;
     }
 
@@ -444,6 +663,7 @@ export function useSpeechChat(options: Options) {
     const synth = typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
     const voice = synth ? pickPersianVoice(synth.getVoices(), latest.current.gender) : null;
     if (synth && voice) {
+      voiceLog("speak:device-voice");
       const utterance = new SpeechSynthesisUtterance(item.text);
       utterance.lang = voice.lang;
       utterance.voice = voice;
@@ -452,14 +672,16 @@ export function useSpeechChat(options: Options) {
       utterance.onend = next;
       utterance.onerror = next;
       synth.speak(utterance);
+      silentTimer.current = setTimeout(next, item.text.length * 120 + VOICE_TIMINGS.speakSlackMs);
       return;
     }
     if (!noVoiceNoticed.current) {
       noVoiceNoticed.current = true;
+      voiceLog("speak:captions-only");
       latest.current.onNoVoice();
     }
     silentTimer.current = setTimeout(next, Math.max(1200, item.text.length * 65));
-  }, [listen, setStatus]);
+  }, [listen, setStatus, startBargeIn]);
   const pumpRef = useRef(pump);
   pumpRef.current = pump;
 
@@ -467,11 +689,17 @@ export function useSpeechChat(options: Options) {
   const feedReply = useCallback(
     (id: string, text: string, done: boolean) => {
       if (!active.current || ignoredReply.current === id) return;
-      if (reply.current?.id !== id) reply.current = { id, offset: 0, done: false };
+      if (reply.current?.id !== id) {
+        reply.current = { id, offset: 0, done: false };
+        voiceLog("reply:first-words");
+      }
+      thinkingSince.current = Date.now();
+      touch();
       const state = reply.current;
       const { speak, consumed } = takeSpeakable(text.slice(state.offset), done);
       state.offset += consumed;
       state.done = done;
+      if (done) voiceLog("reply:complete", `${text.length} chars`);
       if (speak) queue.current.push({ text: speak, audio: fetchAudio(speak) });
       void pump();
     },
@@ -479,26 +707,77 @@ export function useSpeechChat(options: Options) {
   );
 
   /** The chat failed before any reply: go back to listening. */
-  const replyFailed = useCallback(() => {
-    if (!active.current) return;
-    reply.current = null;
-    listen();
-  }, [listen]);
-
-  /** Speak an immediate short phrase (verbal bridge or instant offline answer) with zero wait. */
-  const speakInstant = useCallback(
-    (text: string, finishAfter = false) => {
-      if (!active.current || !text.trim()) return;
-      if (finishAfter) reply.current = { id: `instant-${Date.now()}`, offset: text.length, done: true };
-      queue.current.push({ text, audio: fetchAudio(text) });
-      void pump();
+  const replyFailed = useCallback(
+    (why = "no reply") => {
+      if (!active.current) return;
+      voiceLog("reply:failed", why);
+      reply.current = null;
+      listen();
     },
-    [fetchAudio, pump],
+    [listen],
   );
+
+  /** Cut the companion off and listen to the user right away. */
+  const interrupt = useCallback(
+    (why = "button") => {
+      if (!active.current) return;
+      voiceLog("interrupt", why);
+      stopSpeaking();
+      // The rest of the interrupted reply is not spoken, even if it is still streaming in.
+      ignoredReply.current = reply.current?.id ?? null;
+      reply.current = null;
+      emptySessions.current = 0;
+      listen(true);
+    },
+    [listen, stopSpeaking],
+  );
+  interruptRef.current = interrupt;
+
+  /** Push-to-talk / resume button: start listening now (cuts the companion off if it is talking). */
+  const tapToTalk = useCallback(() => {
+    if (!active.current) return;
+    emptySessions.current = 0;
+    if (statusRef.current === "speaking") interrupt("tap");
+    else listen(true);
+  }, [interrupt, listen]);
+
+  /** Send whatever was heard immediately without waiting for the silence timer. */
+  const commitHeard = useCallback(() => {
+    if (!active.current) return;
+    const text = heardRef.current.trim();
+    voiceLog("send:button", text ? "" : "nothing heard yet");
+    if (text) finishHeard(text);
+  }, [finishHeard]);
+
+  /** Every wait has a ceiling: a stuck recognizer, reply or playback returns to listening. */
+  const checkStuck = useCallback(() => {
+    if (!active.current) return;
+    const now = Date.now();
+    const state = statusRef.current;
+    if (state === "listening" && !vadWaiting.current && now - lastActivity.current > VOICE_TIMINGS.listenWatchdogMs) {
+      voiceLog("watchdog", "recognizer silent — restarting");
+      if (heardRef.current.trim()) finishHeard(heardRef.current.trim());
+      else sessionEmpty("watchdog");
+    } else if (state === "thinking" && now - thinkingSince.current > VOICE_TIMINGS.thinkingWatchdogMs) {
+      voiceLog("watchdog", "no reply — listening again");
+      latest.current.onError("جواب نرسید؛ دوباره بگو.");
+      replyFailed("watchdog");
+    } else if (state === "speaking" && now - lastActivity.current > VOICE_TIMINGS.speakingWatchdogMs) {
+      voiceLog("watchdog", "playback stuck — listening again");
+      stopSpeaking();
+      reply.current = null;
+      listen();
+    }
+  }, [finishHeard, listen, replyFailed, sessionEmpty, stopSpeaking]);
+  const checkStuckRef = useRef(checkStuck);
+  checkStuckRef.current = checkStuck;
 
   const start = useCallback(() => {
     if (!browserSpeechSupported()) return false;
+    const native = nativeRecognitionAvailable();
+    voiceLog("start", `${native ? "android app" : "browser"} · ${latest.current.mode === "ptt" ? "push to talk" : "auto"}`);
     active.current = true;
+    emptySessions.current = 0;
     noVoiceNoticed.current = false;
     ignoredReply.current = null;
     // Create and unlock audio playback inside the tap (required on iOS and in the Android app).
@@ -521,13 +800,15 @@ export function useSpeechChat(options: Options) {
       blip.connect(ctx.destination);
       blip.start();
     } catch {
-      // Without Web Audio, replies fall back to the device voice or captions.
+      voiceLog("audio:unavailable");
     }
-    // Open WebAudio mic stream ONLY on browser/web, NEVER on native platform to avoid locking Android mic!
-    if (!nativeRecognitionAvailable() && typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && !micStream.current) {
+    // Browser only: keep one microphone stream open for voice detection. Never in the Android app,
+    // where it would lock the microphone away from the native recognizer.
+    if (!native && typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && !micStream.current) {
       void navigator.mediaDevices
         .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
         .then((stream) => {
+          voiceLog("mic:permission", "granted");
           if (!active.current) {
             for (const track of stream.getTracks()) track.stop();
             return;
@@ -535,45 +816,28 @@ export function useSpeechChat(options: Options) {
           micStream.current = stream;
           const ctx = audioContext.current;
           if (ctx) {
-            const src = ctx.createMediaStreamSource(stream);
             const node = ctx.createAnalyser();
             node.fftSize = 256;
-            src.connect(node);
+            ctx.createMediaStreamSource(stream).connect(node);
             micAnalyser.current = node;
             micBuffer.current = new Uint8Array(new ArrayBuffer(256));
           }
         })
-        .catch(() => {
-          // Recognition itself will surface permission errors if mic is denied.
-        });
+        .catch((error) => voiceLog("mic:permission", `denied: ${String(error)}`));
     }
     if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
-    listen();
+    clearInterval(watchdog.current);
+    watchdog.current = setInterval(() => checkStuckRef.current(), 1000);
+    listen(true);
     return true;
   }, [listen]);
-
-  /** Cut the companion off and listen to the user right away. */
-  const interrupt = useCallback(() => {
-    if (!active.current) return;
-    stopSpeaking();
-    // The rest of the interrupted reply is not spoken, even if it is still streaming in.
-    ignoredReply.current = reply.current?.id ?? null;
-    reply.current = null;
-    listen();
-  }, [listen, stopSpeaking]);
 
   /** Loudness (0..1) of the voice being played, for the robot's mouth. */
   const speakerLevel = useCallback(() => {
     const node = analyser.current;
     const buffer = levelBuffer.current;
     if (!node || !buffer || !currentSource.current) return 0;
-    node.getByteTimeDomainData(buffer);
-    let sum = 0;
-    for (const value of buffer) {
-      const centered = (value - 128) / 128;
-      sum += centered * centered;
-    }
-    return Math.min(1, Math.sqrt(sum / buffer.length) * 4.5);
+    return Math.min(1, rms(node, buffer) * 4.5);
   }, []);
 
   useEffect(
@@ -585,16 +849,6 @@ export function useSpeechChat(options: Options) {
     [stop],
   );
 
-  /** Send whatever was heard immediately without waiting for silence timeout. */
-  const commitHeard = useCallback(() => {
-    if (!active.current) return;
-    const text = (heardRef.current || heard).trim();
-    if (text) {
-      stopRecognition();
-      handleHeard(text);
-    }
-  }, [handleHeard, heard, stopRecognition]);
-
   return {
     status,
     heard,
@@ -603,8 +857,8 @@ export function useSpeechChat(options: Options) {
     start,
     stop,
     commitHeard,
+    tapToTalk,
     feedReply,
-    speakInstant,
     replyFailed,
     interrupt,
     speakerLevel,

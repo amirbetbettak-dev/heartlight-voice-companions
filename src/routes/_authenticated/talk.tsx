@@ -26,19 +26,12 @@ import {
 } from "@/lib/companion-data";
 import { detectExpression, type FaceExpression } from "@/lib/emotion";
 import { refreshMemoryFn } from "@/lib/memory.functions";
-import {
-  getUserVocab,
-  learnUserVocab,
-  matchOfflineInstant,
-  offlineParachuteReply,
-  pickVerbalBridge,
-  syncOfflineMemory,
-} from "@/lib/offline-brain";
+import { getUserVocab, learnUserVocab } from "@/lib/user-vocab";
+import { voiceLog } from "@/lib/voice-log";
 import { getPersona, type PersonaId } from "@/lib/personas";
 import { cn } from "@/lib/utils";
 
-const CHAT_STALL_TIMEOUT_MS = 120_000;
-const PARACHUTE_TIMEOUT_MS = 9_500;
+const CHAT_STALL_TIMEOUT_MS = 60_000;
 
 export const Route = createFileRoute("/_authenticated/talk")({
   head: () => ({
@@ -142,7 +135,6 @@ function TalkView({
   const messagesRef = useRef<ChatMessage[]>([]);
   const chatRef = useRef<{ clearError: () => void } | null>(null);
   const lastSentUserText = useRef<string>("");
-  const parachuteFired = useRef(false);
   // Last assistant message before the current request, so an old reply is never mistaken for the new one.
   const replyBaseline = useRef<string | null>(null);
   const transport = useMemo(
@@ -167,10 +159,7 @@ function TalkView({
     messages: conversation?.messages ?? [],
     transport,
     onFinish: () => {
-      const last = messagesRef.current[messagesRef.current.length - 1];
-      if (last?.role === "assistant" && lastSentUserText.current) {
-        syncOfflineMemory(personaRef.current, lastSentUserText.current, messageText(last));
-      }
+      voiceLog("chat:finished");
       void queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey });
       void refreshMemoryFn({ data: {} }).catch(() => {});
     },
@@ -182,22 +171,12 @@ function TalkView({
         chatRef.current?.clearError();
         return;
       }
-      // Offline parachute: seamlessly complete the turn from the local brain without showing an error.
-      const fallback = offlineParachuteReply(personaRef.current, lastSentUserText.current);
-      const source = spokenReply.current !== "none" ? "voice" : "text";
+      voiceLog("chat:error", error.message);
       chatRef.current?.clearError();
-      chat.setMessages([
-        ...messagesRef.current,
-        {
-          id: `offline-${Date.now()}`,
-          role: "assistant",
-          parts: [{ type: "text", text: fallback }],
-          metadata: { source, personaId: personaRef.current },
-        },
-      ]);
+      toast.error(error.message || "جواب نرسید؛ دوباره امتحان کن.");
       if (spokenReply.current !== "none") {
         spokenReply.current = "none";
-        speechFeed.current?.speakInstant(fallback, true);
+        speechFeed.current?.replyFailed("chat error");
       }
     },
   });
@@ -226,7 +205,6 @@ function TalkView({
     (text: string, source: "text" | "voice") => {
       learnUserVocab(text);
       lastSentUserText.current = text;
-      parachuteFired.current = false;
       react(detectExpression(text));
 
       // All messages go directly to the deep AI model for thoughtful, non-repetitive responses
@@ -246,6 +224,7 @@ function TalkView({
     personaId,
     gender: persona.gender,
     tuning: persona.speech,
+    mode: "auto",
     getToken: accessToken,
     onUtterance: (text) => {
       spokenReply.current = "sent";
@@ -270,7 +249,7 @@ function TalkView({
       if (done) spokenReply.current = "none";
     } else if (done) {
       spokenReply.current = "none";
-      speechFeed.current.replyFailed();
+      speechFeed.current.replyFailed("empty reply");
     }
   }, [speech.active, chat.status, lastMessage?.id, lastMessage?.role, lastText]);
 
@@ -413,7 +392,7 @@ function TalkView({
   // ---------- Face state ----------
   const chatBusy = chat.status === "submitted" || chat.status === "streaming";
   let faceState: FaceState = "idle";
-  if (speech.active) faceState = speech.status === "idle" ? "idle" : speech.status;
+  if (speech.active) faceState = speech.status === "idle" || speech.status === "paused" ? "idle" : speech.status;
   else if (voice.status === "connecting") faceState = "connecting";
   else if (voice.status === "connected") {
     faceState = assistantSpeaking ? "speaking" : backendThinking ? "thinking" : "listening";
@@ -539,7 +518,7 @@ function TalkView({
                   variant="secondary"
                   size="icon"
                   className="size-12 rounded-full"
-                  onClick={speech.interrupt}
+                  onClick={() => speech.interrupt("button")}
                   aria-label="حرفش را قطع کن و خودت بگو"
                   title="حرفش را قطع کن و خودت بگو"
                 >

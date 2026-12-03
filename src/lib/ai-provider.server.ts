@@ -1,19 +1,21 @@
-// Chooses which AI service answers text chat and maintains memory.
-// A custom key (OpenRouter, Groq or OpenAI) set as a secret takes priority over Lovable AI,
-// so the app keeps working without Lovable AI credits. Voice calls always use Lovable AI.
+// Chooses which AI services answer text chat and maintain memory, in fallback order.
+// Custom keys (OpenRouter, Groq, Gemini, OpenAI) set as secrets come before Lovable AI,
+// so the app keeps working without Lovable AI credits. Live voice calls always use Lovable AI.
 import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
 
 export const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1";
 export const CHAT_MODEL = "openai/gpt-6-astra";
 
-export type ProviderKind = "lovable" | "openrouter" | "groq" | "openai";
+export type ProviderKind = "lovable" | "openrouter" | "groq" | "gemini" | "openai";
 
 export type ChatProviderConfig = {
   kind: ProviderKind;
   baseURL: string;
   key: string;
   model: string;
+  /** OpenRouter only: models tried in order inside one request when the first is busy (max 3). */
+  fallbackModels?: string[];
 };
 
 type Env = Record<string, string | undefined>;
@@ -31,6 +33,12 @@ const CUSTOM_PROVIDERS: Array<{
     model: "google/gemma-4-31b-it:free",
   },
   { kind: "groq", envKeys: ["GROQ_API_KEY"], baseURL: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b" },
+  {
+    kind: "gemini",
+    envKeys: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
+    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-2.5-flash",
+  },
   { kind: "openai", envKeys: ["OPENAI_API_KEY"], baseURL: "https://api.openai.com/v1", model: "gpt-5-mini" },
 ];
 
@@ -60,26 +68,59 @@ export function cleanApiKey(raw: string | undefined): string | undefined {
 
 /** Pick the AI service from environment secrets. First usable custom key wins; otherwise Lovable AI. */
 export function resolveChatProvider(env: Env): ChatProviderConfig {
+  return resolveProviderChain(env)[0]!;
+}
+
+function firstKey(env: Env, names: string[]): { key?: string; unusable: boolean } {
+  let unusable = false;
+  for (const name of names) {
+    if (!env[name]?.trim()) continue;
+    const key = cleanApiKey(env[name]);
+    if (key) return { key, unusable };
+    unusable = true;
+  }
+  return { unusable };
+}
+
+/**
+ * The ordered list of AI engines for text chat: the main free OpenRouter model, other free
+ * OpenRouter models good at Persian, then Groq, Gemini and OpenAI when their keys exist, and
+ * Lovable AI last. /api/chat moves to the next engine when one is silent or fails.
+ */
+export function resolveProviderChain(env: Env): ChatProviderConfig[] {
   const modelOverride = env["AI_MODEL"]?.trim();
+  const chain: ChatProviderConfig[] = [];
   let unusableKey = false;
   for (const provider of CUSTOM_PROVIDERS) {
-    for (const envKey of provider.envKeys) {
-      if (!env[envKey]?.trim()) continue;
-      const key = cleanApiKey(env[envKey]);
-      if (!key) {
-        unusableKey = true;
-        continue;
+    const found = firstKey(env, provider.envKeys);
+    unusableKey ||= found.unusable;
+    if (!found.key) continue;
+    const base = { kind: provider.kind, baseURL: provider.baseURL, key: found.key };
+    if (provider.kind === "openrouter") {
+      const primary = (chain.length === 0 && modelOverride) || provider.model;
+      chain.push({ ...base, model: primary, fallbackModels: openRouterModels(primary, OPENROUTER_FALLBACK_MODELS) });
+      for (const backup of OPENROUTER_BACKUP_ENGINES) {
+        if (backup[0] === primary) continue;
+        chain.push({ ...base, model: backup[0]!, fallbackModels: openRouterModels(backup[0]!, backup.slice(1)) });
       }
-      return { kind: provider.kind, baseURL: provider.baseURL, key, model: modelOverride || provider.model };
+    } else {
+      chain.push({ ...base, model: (chain.length === 0 && modelOverride) || provider.model });
     }
   }
-  const key = cleanApiKey(env["LOVABLE_API_KEY"]);
-  if (key) return { kind: "lovable", baseURL: GATEWAY_URL, key, model: CHAT_MODEL };
-  throw new AiConfigError(
-    unusableKey
-      ? "کلید هوش مصنوعی ذخیره‌شده قابل استفاده نیست. لطفاً کلید را دوباره و بدون متن اضافه ثبت کنید."
-      : "کلید هوش مصنوعی پیدا نشد. لطفاً کلید OpenRouter را در تنظیمات ثبت کنید.",
-  );
+  const lovableKey = cleanApiKey(env["LOVABLE_API_KEY"]);
+  if (lovableKey) chain.push({ kind: "lovable", baseURL: GATEWAY_URL, key: lovableKey, model: CHAT_MODEL });
+  if (chain.length === 0) {
+    throw new AiConfigError(
+      unusableKey
+        ? "کلید هوش مصنوعی ذخیره‌شده قابل استفاده نیست. لطفاً کلید را دوباره و بدون متن اضافه ثبت کنید."
+        : "کلید هوش مصنوعی پیدا نشد. لطفاً کلید OpenRouter را در تنظیمات ثبت کنید.",
+    );
+  }
+  return chain;
+}
+
+function openRouterModels(primary: string, others: string[]) {
+  return [...new Set([primary, ...others])].slice(0, 3);
 }
 
 /** Turn any AI failure into a short Persian message the user can act on. */
@@ -88,7 +129,16 @@ export function describeAiError(error: unknown, kind?: ProviderKind): string {
   const err = error as { name?: string; message?: string; statusCode?: number; responseBody?: string; cause?: unknown };
   const name = err?.name ?? "";
   const message = err?.message ?? "";
-  const service = kind === "openrouter" ? "OpenRouter" : kind === "groq" ? "Groq" : kind === "openai" ? "OpenAI" : "هوش مصنوعی";
+  const service =
+    kind === "openrouter"
+      ? "OpenRouter"
+      : kind === "groq"
+        ? "Groq"
+        : kind === "gemini"
+          ? "Gemini"
+          : kind === "openai"
+            ? "OpenAI"
+            : "هوش مصنوعی";
   if (/timeout/i.test(name) || /timed? ?out/i.test(message)) {
     return "پاسخ خیلی طول کشید و متوقف شد. دوباره امتحان کنید.";
   }
@@ -117,19 +167,27 @@ export function describeAiError(error: unknown, kind?: ProviderKind): string {
  * rate-limited. The random `openrouter/free` router is avoided: some of its picks write broken Persian.
  * OpenRouter accepts at most 3 models per request.
  */
-export const OPENROUTER_FALLBACK_MODELS = ["google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+export const OPENROUTER_FALLBACK_MODELS = ["google/gemma-4-26b-a4b-it:free", "particle-ai/particle-1:free"];
+
+/** Extra OpenRouter engines tried after the main one; the first id is the engine's model, the rest its in-request fallbacks. */
+export const OPENROUTER_BACKUP_ENGINES: string[][] = [
+  ["particle-ai/particle-1:free", "baidu/ernie-5.5-flash-preview:free", "google/gemma-4-26b-a4b-it:free"],
+];
 
 /**
  * Add OpenRouter's `models` fallback list to each request, so a rate-limited free model
  * (a common 429 on shared free pools) falls through to another free model instead of failing.
  */
-export function withOpenRouterFallback(baseFetch: typeof fetch = fetch): typeof fetch {
+export function withOpenRouterFallback(
+  baseFetch: typeof fetch = fetch,
+  fallbacks: string[] = OPENROUTER_FALLBACK_MODELS,
+): typeof fetch {
   return (input, init) => {
     if (typeof init?.body === "string") {
       try {
         const body = JSON.parse(init.body) as { model?: string; models?: string[] };
         if (body.model && !body.models) {
-          body.models = [...new Set([body.model, ...OPENROUTER_FALLBACK_MODELS])].slice(0, 3);
+          body.models = [...new Set([body.model, ...fallbacks])].slice(0, 3);
           init = { ...init, body: JSON.stringify(body) };
         }
       } catch {
@@ -171,7 +229,9 @@ export function chatModel(config: ChatProviderConfig, fetchImpl?: typeof fetch) 
       config.kind === "openrouter"
         ? { "HTTP-Referer": "https://heartlight-voice-companions.lovable.app", "X-Title": "Hamdam" }
         : {},
-    ...(config.kind === "openrouter" ? { fetch: withOpenRouterFallback() } : {}),
+    ...(config.kind === "openrouter" ? { fetch: withOpenRouterFallback(fetch, config.fallbackModels ?? OPENROUTER_FALLBACK_MODELS) } : {}),
   });
-  return { model: provider.chat(config.model) as LanguageModel, providerOptions: {} };
+  // gpt-oss on Groq thinks first; keep that short so the reply starts quickly.
+  const providerOptions = config.kind === "groq" ? { openai: { reasoningEffort: "low" } } : {};
+  return { model: provider.chat(config.model) as LanguageModel, providerOptions };
 }

@@ -2,23 +2,16 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createUIMessageStreamResponse, streamText, type UIMessageChunk } from "ai";
 import { z } from "zod";
 
-import {
-  AiConfigError,
-  chatModel,
-  describeAiError,
-  type ChatProviderConfig,
-} from "@/lib/ai-provider.server";
+import { AiConfigError, chatModel, describeAiError, type ChatProviderConfig } from "@/lib/ai-provider.server";
+import { fallbackStream } from "@/lib/ai-fallback.server";
 import {
   ConversationNotFoundError,
   loadCompanionContext,
+  providerChain,
   textInstructions,
-  textProvider,
   toModelMessages,
 } from "@/lib/companion.server";
-import {
-  createLovableAiGatewayRunIdFetch,
-  withLovableAiGatewayRunIdHeader,
-} from "@/lib/run-id.server";
+import { conversationGuidance, stripLeadingGreeting } from "@/lib/reply-guidance";
 import { bearerToken, getUserClient, UnauthorizedError } from "@/lib/supabase-user.server";
 
 const bodySchema = z.object({
@@ -28,13 +21,43 @@ const bodySchema = z.object({
   userVocab: z.array(z.string().max(40)).max(12).optional(),
 });
 
-const EMPTY_REPLY_ERROR = "پاسخی نیامد. دوباره امتحان کنید.";
+const ALL_FAILED = "الان هیچ‌کدوم از سرویس‌های هوش مصنوعی جواب ندادن. چند لحظه دیگه دوباره بگو.";
 
-const CHAT_FIRST_CHUNK_TIMEOUT_MS = 90_000;
-const CHAT_CHUNK_TIMEOUT_MS = 45_000;
+/** An engine that has not started answering in this time is skipped for the next one. */
+const ENGINE_FIRST_OUTPUT_MS = 8_000;
+const ENGINE_FIRST_TEXT_MS = 20_000;
+const ENGINE_IDLE_MS = 25_000;
 
 function jsonError(status: number, message: string) {
   return Response.json({ error: message }, { status });
+}
+
+/** Mid-conversation, remove a leading hello from the reply before it reaches the user. */
+function greetingFilter(): TransformStream<UIMessageChunk, UIMessageChunk> {
+  let decided = false;
+  let held = "";
+  let heldId = "";
+  const release = (controller: TransformStreamDefaultController<UIMessageChunk>) => {
+    decided = true;
+    const text = stripLeadingGreeting(held);
+    if (text) controller.enqueue({ type: "text-delta", id: heldId, delta: text });
+    held = "";
+  };
+  return new TransformStream({
+    transform(chunk, controller) {
+      if (!decided && chunk.type === "text-delta") {
+        held += chunk.delta;
+        heldId = chunk.id;
+        if (held.length >= 40 || /[.!؟?…]/.test(held.slice(12))) release(controller);
+        return;
+      }
+      if (!decided && held && (chunk.type === "text-end" || chunk.type === "finish")) release(controller);
+      controller.enqueue(chunk);
+    },
+    flush(controller) {
+      if (!decided && held) release(controller);
+    },
+  });
 }
 
 async function handleChat(request: Request) {
@@ -51,10 +74,10 @@ async function handleChat(request: Request) {
   const { conversationId } = parsed.data;
   const source = parsed.data.source ?? "text";
 
-  // Resolve the AI service before saving anything, so a missing key fails fast with a clear message.
-  let provider: ChatProviderConfig;
+  // Resolve the AI engines before saving anything, so a missing key fails fast with a clear message.
+  let chain: ChatProviderConfig[];
   try {
-    provider = textProvider();
+    chain = providerChain();
   } catch (error) {
     if (error instanceof AiConfigError) return jsonError(503, error.message);
     throw error;
@@ -81,29 +104,28 @@ async function handleChat(request: Request) {
     return jsonError(500, "ذخیره‌ی پیام ممکن نشد. دوباره تلاش کنید.");
   }
 
-  const runIdFetch = createLovableAiGatewayRunIdFetch();
-  const { model, providerOptions } = chatModel(
-    provider,
-    provider.kind === "lovable" ? runIdFetch.fetch : undefined,
-  );
   const vocabHint =
     parsed.data.userVocab && parsed.data.userVocab.length > 0
       ? `\n\nتکیه‌کلام‌ها و واژه‌های خود کاربر (وقتی طبیعی بود یکی‌دوتا از این‌ها را در لحنت بیاور): ${parsed.data.userVocab.join("، ")}`
       : "";
-  const result = streamText({
-    model,
-    instructions: textInstructions(persona, context.memory, source) + vocabHint,
-    messages: [...toModelMessages(context.history), { role: "user", content: parsed.data.text }],
-    abortSignal: request.signal,
-    // Inactivity limits, not a total deadline: give up only when the service goes silent.
-    timeout: { firstChunkMs: CHAT_FIRST_CHUNK_TIMEOUT_MS, chunkMs: CHAT_CHUNK_TIMEOUT_MS },
-    maxRetries: 1,
-    providerOptions,
-  });
+  const instructions = `${textInstructions(persona, context.memory, source)}\n\n${conversationGuidance(context.history)}${vocabHint}`;
+  const messages = [...toModelMessages(context.history), { role: "user" as const, content: parsed.data.text }];
+
+  const attempts = chain.map((provider) => ({
+    label: `${provider.kind}:${provider.model}`,
+    open: (signal: AbortSignal) => {
+      const { model, providerOptions } = chatModel(provider);
+      return streamText({ model, instructions, messages, abortSignal: signal, maxRetries: 0, providerOptions }).toUIMessageStream({
+        sendReasoning: true,
+        onError: (error) => {
+          console.error("Chat engine failed", provider.kind, provider.model, error);
+          return describeAiError(error, provider.kind);
+        },
+      });
+    },
+  }));
 
   let replyText = "";
-  let finished = false;
-  let failed = false;
   let saved = false;
   const saveReply = async () => {
     const text = replyText.trim();
@@ -120,44 +142,27 @@ async function handleChat(request: Request) {
     if (insert.error) console.error("Saving assistant message failed", insert.error);
   };
 
-  // Once reply text has arrived, a late hiccup from the AI service (a dropped connection or a
-  // trailing error event) must not surface as an error: drop it and finish the stream cleanly.
-  const safeStream = result
-    .toUIMessageStream({
-      sendReasoning: false,
-      onError: (error) => {
-        console.error("Chat stream failed", provider.kind, error);
-        return describeAiError(error, provider.kind);
+  let stream = fallbackStream(attempts, {
+    firstOutputMs: ENGINE_FIRST_OUTPUT_MS,
+    firstTextMs: ENGINE_FIRST_TEXT_MS,
+    idleMs: ENGINE_IDLE_MS,
+    allFailedMessage: ALL_FAILED,
+    signal: request.signal,
+    onAttemptFailed: (label, reason) => console.warn("Engine skipped", label, reason),
+  });
+  if (context.history.length > 0) stream = stream.pipeThrough(greetingFilter());
+  const safeStream = stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        if (chunk.type === "text-delta") replyText += chunk.delta;
+        controller.enqueue(chunk);
       },
-    })
-    .pipeThrough(
-      new TransformStream<UIMessageChunk, UIMessageChunk>({
-        transform(chunk, controller) {
-          if (chunk.type === "text-delta") replyText += chunk.delta;
-          if (chunk.type === "error") {
-            if (replyText.trim()) {
-              console.warn("Ignoring AI error after a complete reply", chunk.errorText);
-              return;
-            }
-            failed = true;
-          }
-          if (chunk.type === "finish") {
-            finished = true;
-            if (!replyText.trim() && !failed) controller.enqueue({ type: "error", errorText: EMPTY_REPLY_ERROR });
-          }
-          controller.enqueue(chunk);
-        },
-        async flush(controller) {
-          if (replyText.trim() && !finished) controller.enqueue({ type: "finish", finishReason: "stop" });
-          await saveReply();
-        },
-      }),
-    );
-  const response = createUIMessageStreamResponse({ stream: safeStream });
-  // The run-id header only exists on Lovable AI; waiting for it with another service would hang forever.
-  return provider.kind === "lovable"
-    ? withLovableAiGatewayRunIdHeader(response, runIdFetch)
-    : response;
+      async flush() {
+        await saveReply();
+      },
+    }),
+  );
+  return createUIMessageStreamResponse({ stream: safeStream });
 }
 
 export const Route = createFileRoute("/api/chat")({

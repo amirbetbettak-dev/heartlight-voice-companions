@@ -2,7 +2,7 @@
 import { streamText, type ModelMessage } from "ai";
 import process from "node:process";
 
-import { chatModel, resolveChatProvider } from "@/lib/ai-provider.server";
+import { chatModel, resolveChatProvider, resolveProviderChain } from "@/lib/ai-provider.server";
 import { getPersona, type Persona } from "@/lib/personas";
 import type { UserClient } from "@/lib/supabase-user.server";
 
@@ -12,6 +12,11 @@ export const LIVE_MODEL = "openai/gpt-live-1";
 /** The AI service for text chat and memory: a custom key secret if set, otherwise Lovable AI. */
 export function textProvider() {
   return resolveChatProvider(process.env);
+}
+
+/** All AI engines for text chat and memory, in fallback order. */
+export function providerChain() {
+  return resolveProviderChain(process.env);
 }
 
 const CORE_VALUES = `
@@ -190,20 +195,32 @@ export async function refreshMemory(
   const transcript = messages
     .map((message) => `${message.role === "user" ? "کاربر" : "همدم"}: ${message.content.slice(0, 1200)}`)
     .join("\n");
-  const { model, providerOptions } = chatModel(textProvider());
-  const result = streamText({
-    model,
-    instructions: MEMORY_PROMPT,
-    messages: [
-      {
-        role: "user",
-        content: `یادداشت‌های فعلی:\n${current.data?.summary?.trim() || "(خالی)"}\n\nگفت‌وگوی جدید:\n${transcript}`,
-      },
-    ],
-    maxRetries: 1,
-    providerOptions,
-  });
-  const summary = (await finalText(result)).slice(0, 2500);
+  let summary = "";
+  let lastError: unknown = null;
+  // Try each engine in turn; the first that completes writes the notes.
+  for (const provider of providerChain()) {
+    try {
+      const { model, providerOptions } = chatModel(provider);
+      const result = streamText({
+        model,
+        instructions: MEMORY_PROMPT,
+        messages: [
+          {
+            role: "user",
+            content: `یادداشت‌های فعلی:\n${current.data?.summary?.trim() || "(خالی)"}\n\nگفت‌وگوی جدید:\n${transcript}`,
+          },
+        ],
+        maxRetries: 0,
+        providerOptions,
+      });
+      summary = (await finalText(result)).slice(0, 2500);
+      if (summary) break;
+    } catch (error) {
+      lastError = error;
+      console.warn("Memory engine failed", provider.kind, provider.model, error);
+    }
+  }
+  if (!summary && lastError) throw lastError;
   if (!summary) return { updated: false };
   const watermark = messages[messages.length - 1]!.created_at;
   const saved = await supabase
