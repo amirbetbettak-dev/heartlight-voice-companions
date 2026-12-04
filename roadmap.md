@@ -1,5 +1,14 @@
 # Roadmap — همدم (empathetic AI companion)
 
+## Current request
+- [x] Record animated little robots inspired by the supplied silver/cyan GIF as the future persona-screen direction — no visual replacement in this request.
+- [x] Fix Android stop() deadlock and delayed final recognition results; test silence, errors, interruption and ten turns. Real TTS playback tested in signed-in preview with simulated speech/chat.
+- [x] Keep improved varied chat answers and model; measure real chat latency (~20s first text in one request), prefetch individual sentence audio. No canned replies.
+- [x] Finish auto/PTT controls and diagnostic report; remove obsolete offline tests; all 66 tests and preview checks pass.
+- [x] Add phone testing checklist in docs/android-voice-checklist.md; wire recognizer compatibility fix into existing APK workflow.
+- [ ] Verify on a real Android microphone — requires the user's phone and a newly published version/APK.
+- [ ] Verify newly built APK and hosted voice end-to-end — requires publication and successful GitHub Actions run; not produced or observed in this turn.
+
 - [x] Backend: Google sign-in, tables for settings / messages / memory
 - [x] Four personas (2 female, 2 male) with distinct voices and tones
 - [x] Dark home screen with animated robot face (eyes + mouth react to listening/speaking/emotion)
@@ -28,7 +37,7 @@
 - [x] Much stronger warm Tehrani colloquial Persian: slang/phrase dictionary + sample chats per persona, ban bookish/Afghan/machine-translated wording; best free OpenRouter model for colloquial Persian
 - [x] Independent Android package id (ir.hamdam.companion) and updated GitHub APK build
 - [x] Voice mode overhaul: WebAudio VAD (no continuous OS restart beeping), natural pause handling, wave-pulse loader (remove thinking text), instant sentence TTS streaming
-- [x] Dual-brain engine: offline Persian knowledge bank (<50ms), instant verbal bridges, offline parachute fallback, user vocab learning & offline sync
+- [x] Remove the former offline knowledge bank, verbal bridges, cached answers and fabricated fallback replies; retain user vocabulary learning only.
 - [x] Redesigned lively mischievous robotic character with physics, blinking, head tilt, audio-synced lips, emotional expressions
 - [x] Automatic Tehrani colloquial diacritization for accurate TTS pronunciation
 - [x] Frost Glass (آب یخی) modern visual redesign

@@ -30,6 +30,9 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
+- Android recognition stop is bounded in the browser and patched idempotently during APK preparation; upstream 7.x never resolves stop(), otherwise deadlocking every subsequent voice turn.
+- Voice recovery and interruption invalidate pending spoken replies; sentence audio is prefetched separately so stale replies cannot play over the next turn and the first sentence starts sooner.
+- TTS uses fetch WebSocket upgrade in Workers and dynamically loaded ws only outside Workers; preview-native WebSocket does not reliably send the required headers.
 - Voice mode first uses free speech (`src/hooks/use-speech-chat.ts`): hearing via browser SpeechRecognition with our own end-of-speech timer, or Android's native recognizer (`@capacitor-community/speech-recognition`) inside the APK; replies go through `/api/chat` with `source: "voice"` and are spoken sentence by sentence through `/api/tts` (Edge neural fa-IR voices, `src/lib/edge-tts.server.ts`, signed by `edge-tts-token.ts`), falling back to the device voice then captions. The paid live call is only used where neither recognizer exists — keeps voice free of gateway credits.
 - Live voice calls go through `src/lib/live-relay.server.ts` (dispatched from `src/server.ts`, dev via `live-vite-plugin.ts`); the relay verifies the user token from `app.start` before opening a paid session and saves transcripts on close — keeps calls restricted and transcripts server-owned.
 - Each persona has its own conversations (`conversations`, `messages.conversation_id`); `/talk?c=<id>` is the active conversation, and text chat (`/api/chat`) and voice both take that id and load history from the database, never trusting client history or a client-sent persona.

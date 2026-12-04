@@ -52,9 +52,10 @@ async function openSocket(signal: AbortSignal): Promise<Socket> {
     return socket;
   }
 
-  // Dev server (Node): the built-in WebSocket client accepts extra headers.
-  const Ctor = WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocket;
-  const socket = new Ctor(`wss://${ENDPOINT}?${query}`, { headers });
+  // Preview runtimes' built-in WebSocket ignores/rejects custom headers. Use ws only outside Workers;
+  // the published app keeps the fetch + Upgrade path above.
+  const { default: NodeWebSocket } = await import("ws");
+  const socket = new NodeWebSocket(`wss://${ENDPOINT}?${query}`, { headers });
   socket.binaryType = "arraybuffer";
   await new Promise<void>((resolve, reject) => {
     socket.addEventListener("open", () => resolve(), { once: true });
@@ -89,7 +90,10 @@ export async function synthesizeSpeech(text: string, voice: EdgeVoice): Promise<
         pending = pending.then(async () => {
           const bytes = await toBytes(event.data);
           if (bytes.length < 2) return;
-          const headerLength = (bytes[0]! << 8) | bytes[1]!;
+          const first = bytes[0];
+          const second = bytes[1];
+          if (first === undefined || second === undefined) return;
+          const headerLength = (first << 8) | second;
           const header = new TextDecoder().decode(bytes.subarray(2, 2 + headerLength));
           if (header.includes("Path:audio")) chunks.push(bytes.subarray(2 + headerLength));
         });

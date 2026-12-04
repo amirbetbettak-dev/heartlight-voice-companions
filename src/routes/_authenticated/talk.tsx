@@ -12,7 +12,7 @@ import { SettingsSheet, type SettingsView } from "@/components/companion/setting
 import { Button } from "@/components/ui/button";
 import { useAudioLevels } from "@/hooks/use-audio-levels";
 import { useLiveVoice, type LiveEvent } from "@/hooks/use-live-voice";
-import { browserSpeechSupported, useSpeechChat } from "@/hooks/use-speech-chat";
+import { browserSpeechSupported, useSpeechChat, type ListenMode } from "@/hooks/use-speech-chat";
 import { supabase } from "@/integrations/supabase/client";
 import {
   companionQuery,
@@ -27,7 +27,7 @@ import {
 import { detectExpression, type FaceExpression } from "@/lib/emotion";
 import { refreshMemoryFn } from "@/lib/memory.functions";
 import { getUserVocab, learnUserVocab } from "@/lib/user-vocab";
-import { voiceLog } from "@/lib/voice-log";
+import { formatVoiceLog, useVoiceLog, voiceLog } from "@/lib/voice-log";
 import { getPersona, type PersonaId } from "@/lib/personas";
 import { cn } from "@/lib/utils";
 
@@ -66,7 +66,8 @@ function messageText(message: ChatMessage) {
 
 function lastAssistantId(messages: ChatMessage[]) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]!.role === "assistant") return messages[index]!.id;
+    const message = messages[index];
+    if (message?.role === "assistant") return message.id;
   }
   return null;
 }
@@ -217,6 +218,9 @@ function TalkView({
 
   // ---------- Free voice mode (browser speech → /api/chat → browser voice) ----------
   const [speechSupported, setSpeechSupported] = useState(false);
+  const [listenMode, setListenMode] = useState<ListenMode>("auto");
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const voiceEntries = useVoiceLog();
   useEffect(() => setSpeechSupported(browserSpeechSupported()), []);
   // "sent": waiting for the chat to start; "busy": the reply is on its way.
   const spokenReply = useRef<"none" | "sent" | "busy">("none");
@@ -224,13 +228,17 @@ function TalkView({
     personaId,
     gender: persona.gender,
     tuning: persona.speech,
-    mode: "auto",
+    mode: listenMode,
     getToken: accessToken,
     onUtterance: (text) => {
       spokenReply.current = "sent";
       sendChat(text, "voice");
     },
     onError: (message) => toast.error(message),
+    onInterrupt: () => {
+      spokenReply.current = "none";
+      void chat.stop();
+    },
     onNoVoice: () =>
       toast("صدای پاسخ الان در دسترس نیست؛ جواب‌ها نوشته نمایش داده می‌شوند.", { duration: 6000 }),
   });
@@ -499,7 +507,32 @@ function TalkView({
           </div>
         </section>
 
-        <footer className={cn("flex items-center justify-center gap-4 px-6 pb-safe pt-2", mode === "text" && "hidden lg:flex")}>
+        {mode === "voice" && speechSupported && (
+          <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2">
+            <div role="group" aria-label="روش گوش دادن" className="flex gap-1">
+              {(["auto", "ptt"] as const).map((value) => (
+                <Button key={value} size="sm" variant={listenMode === value ? "secondary" : "ghost"}
+                  aria-pressed={listenMode === value} onClick={() => { speech.stop(); setListenMode(value); }}>
+                  {value === "auto" ? "خودکار" : "بزن و حرف بزن"}
+                </Button>
+              ))}
+            </div>
+            <Button size="sm" variant="ghost" aria-expanded={diagnosticsOpen} onClick={() => setDiagnosticsOpen(!diagnosticsOpen)}>
+              گزارش صدا
+            </Button>
+          </div>
+        )}
+        {diagnosticsOpen && mode === "voice" && (
+          <div className="mx-4 max-h-32 shrink-0 overflow-auto rounded-md border border-border bg-card p-3 text-xs">
+            <Button size="sm" variant="secondary" onClick={() => {
+              void navigator.clipboard.writeText(formatVoiceLog()).then(() => toast.success("گزارش کپی شد.")).catch(() => toast.error("کپی نشد؛ دوباره امتحان کن."));
+            }}>کپی گزارش</Button>
+            <pre dir="ltr" className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">
+              {voiceEntries.slice(-8).map((entry) => `${new Date(entry.at).toLocaleTimeString("fa-IR")} ${entry.event}`).join("\n")}
+            </pre>
+          </div>
+        )}
+        <footer className={cn("flex flex-wrap items-center justify-center gap-2 px-4 pb-safe pt-2", mode === "text" && "hidden lg:flex")}>
           {voice.status === "connected" && (
             <Button
               variant="secondary"
@@ -513,6 +546,11 @@ function TalkView({
           )}
           {speech.active ? (
             <>
+              {speech.status === "paused" && (
+                <Button size="lg" onClick={speech.tapToTalk} className="h-12 gap-2 rounded-full">
+                  <Mic className="size-5" /> بزن و حرف بزن
+                </Button>
+              )}
               {speech.status === "speaking" && (
                 <Button
                   variant="secondary"

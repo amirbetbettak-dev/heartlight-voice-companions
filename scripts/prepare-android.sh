@@ -5,6 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The upstream 7.x recognizer never resolves stop(), deadlocking subsequent JS turns.
+# Apply the checked, idempotent compatibility patch after every dependency install/sync.
+node scripts/patch-android-speech.mjs
+
 RES=android/app/src/main/res
 MANIFEST=android/app/src/main/AndroidManifest.xml
 

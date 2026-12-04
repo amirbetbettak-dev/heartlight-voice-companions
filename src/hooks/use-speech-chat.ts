@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SpeechRecognitionPlugin } from "@capacitor-community/speech-recognition";
 
 import { pickPersianVoice, takeSpeakable } from "@/lib/speech-text";
 import { voiceLog } from "@/lib/voice-log";
@@ -64,7 +65,9 @@ export const VOICE_TIMINGS = {
   /** Android: silence after the last live words before the turn is sent. */
   nativeSilenceMs: 1500,
   /** Android: wait for the final words after the recognizer reports it stopped. */
-  nativeFinalGraceMs: 700,
+  nativeFinalGraceMs: 2500,
+  /** Older APK plugins never resolve stop(); allow the UI thread to release the mic, then continue. */
+  nativeStopGraceMs: 400,
   /** Android: how often to check whether the recognizer is still running (its errors are silent). */
   nativePollMs: 1500,
   /** No sign of life from the recognizer for this long: restart it quietly. */
@@ -96,6 +99,8 @@ type Options = {
   onError: (message: string) => void;
   /** Shown once when no voice can be played (replies then appear as captions only). */
   onNoVoice: () => void;
+  /** Explicit interruption cancels the old chat so it cannot collide with the next utterance. */
+  onInterrupt?: () => void;
 };
 
 type QueueItem = { text: string; audio: Promise<AudioBuffer | null> };
@@ -126,6 +131,7 @@ export function useSpeechChat(options: Options) {
   const thinkingSince = useRef(0);
   const recognition = useRef<Recognition | null>(null);
   const nativeListening = useRef(false);
+  const nativePlugin = useRef<SpeechRecognitionPlugin | null>(null);
   const nativeHandles = useRef<ListenerHandle[]>([]);
   const nativeStopping = useRef<Promise<void>>(Promise.resolve());
   const nativePermissionOk = useRef(false);
@@ -152,6 +158,7 @@ export function useSpeechChat(options: Options) {
   const reply = useRef<{ id: string; offset: number; done: boolean } | null>(null);
   const noVoiceNoticed = useRef(false);
   const ignoredReply = useRef<string | null>(null);
+  const awaitingReply = useRef(false);
 
   const setStatus = useCallback((next: SpeechStatus) => {
     if (statusRef.current !== next) voiceLog(`status:${next}`);
@@ -199,9 +206,12 @@ export function useSpeechChat(options: Options) {
     for (const handle of handles) void handle.remove().catch(() => {});
     if (nativeListening.current) {
       nativeListening.current = false;
-      nativeStopping.current = import("@capacitor-community/speech-recognition")
-        .then(({ SpeechRecognition }) => SpeechRecognition.stop())
-        .catch(() => {});
+      nativeStopping.current = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, VOICE_TIMINGS.nativeStopGraceMs);
+        void (nativePlugin.current?.stop() ?? Promise.resolve())
+          .catch(() => {})
+          .finally(() => { clearTimeout(timer); resolve(); });
+      });
     }
   }, [stopVad]);
 
@@ -247,6 +257,7 @@ export function useSpeechChat(options: Options) {
   const stop = useCallback(() => {
     if (active.current) voiceLog("stop");
     active.current = false;
+    awaitingReply.current = false;
     reply.current = null;
     clearInterval(watchdog.current);
     endHearing();
@@ -268,7 +279,8 @@ export function useSpeechChat(options: Options) {
 
   const finishHeard = useCallback(
     (text: string) => {
-      if (!active.current) return;
+      if (!active.current || statusRef.current !== "listening" || !text.trim()) return;
+      awaitingReply.current = true;
       emptySessions.current = 0;
       endHearing();
       thinkingSince.current = Date.now();
@@ -356,6 +368,7 @@ export function useSpeechChat(options: Options) {
       const current = () => active.current && session.current === mySession;
       try {
         const { SpeechRecognition } = await import("@capacitor-community/speech-recognition");
+        nativePlugin.current = SpeechRecognition;
         if (!nativePermissionOk.current) {
           let permission = await SpeechRecognition.checkPermissions();
           if (permission.speechRecognition !== "granted") permission = await SpeechRecognition.requestPermissions();
@@ -393,7 +406,7 @@ export function useSpeechChat(options: Options) {
           voiceLog(`recognizer:${data.status}`);
           if (data.status === "stopped") {
             clearTimeout(endTimer.current);
-            endTimer.current = setTimeout(() => finish("recognizer stopped"), VOICE_TIMINGS.nativeFinalGraceMs);
+            endTimer.current = setTimeout(() => finish("recognizer stopped"), text.trim() ? VOICE_TIMINGS.nativeSilenceMs : VOICE_TIMINGS.nativeFinalGraceMs);
           }
         });
         nativeHandles.current.push(partial, state);
@@ -404,8 +417,11 @@ export function useSpeechChat(options: Options) {
         }
         nativeListening.current = true;
         touch();
-        await SpeechRecognition.start({ language: "fa-IR", maxResults: 1, partialResults: true, popup: false });
+        const result = await SpeechRecognition.start({ language: "fa-IR", maxResults: 1, partialResults: true, popup: false });
         if (!current()) return;
+        // Some recognizers return only final words from start(), even with partialResults enabled.
+        const finalWords = result.matches?.[0]?.trim();
+        if (finalWords) { text = finalWords; setHeard(finalWords); finish("final result"); return; }
         voiceLog("recognizer:start", "native live");
         // With live results the recognizer's own errors never reach the app: check that it still runs.
         let checking = false;
@@ -417,7 +433,6 @@ export function useSpeechChat(options: Options) {
             .then(({ listening }) => {
               if (!listening && current() && !done) {
                 clearInterval(pollTimer.current);
-                nativeListening.current = false;
                 clearTimeout(endTimer.current);
                 endTimer.current = setTimeout(() => finish("recognizer ended"), VOICE_TIMINGS.nativeFinalGraceMs);
               }
@@ -475,7 +490,8 @@ export function useSpeechChat(options: Options) {
         finals = "";
         interim = "";
         for (let index = 0; index < event.results.length; index += 1) {
-          const result = event.results[index]!;
+          const result = event.results[index];
+          if (!result) continue;
           if (result.isFinal) finals += ` ${result[0].transcript}`;
           else interim += ` ${result[0].transcript}`;
         }
@@ -546,12 +562,18 @@ export function useSpeechChat(options: Options) {
   );
   listenRef.current = listen;
 
-  const fetchAudio = useCallback(async (text: string): Promise<AudioBuffer | null> => {
+  const fetchAudio = useCallback((text: string): Promise<AudioBuffer | null> => {
     const ctx = audioContext.current;
-    if (!ctx) return null;
+    if (!ctx) return Promise.resolve(null);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), VOICE_TIMINGS.audioFetchMs);
-    try {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        controller.abort();
+        voiceLog("error:tts", "timed out");
+        resolve(null);
+      }, VOICE_TIMINGS.audioFetchMs);
+      void (async () => {
+        try {
       const response = await fetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json", Authorization: `Bearer ${await latest.current.getToken()}` },
@@ -560,15 +582,18 @@ export function useSpeechChat(options: Options) {
       });
       if (!response.ok) {
         voiceLog("error:tts", `HTTP ${response.status}`);
-        return null;
+        resolve(null);
+        return;
       }
-      return await ctx.decodeAudioData(await response.arrayBuffer());
+      resolve(await ctx.decodeAudioData(await response.arrayBuffer()));
     } catch (error) {
       voiceLog("error:tts", controller.signal.aborted ? "timed out" : String(error));
-      return null;
+      resolve(null);
     } finally {
       clearTimeout(timer);
     }
+      })();
+    });
   }, []);
 
   const interruptRef = useRef<(why: string) => void>(() => {});
@@ -688,7 +713,7 @@ export function useSpeechChat(options: Options) {
   /** Feed the streaming assistant reply; each complete sentence starts loading its voice right away. */
   const feedReply = useCallback(
     (id: string, text: string, done: boolean) => {
-      if (!active.current || ignoredReply.current === id) return;
+      if (!active.current || !awaitingReply.current || ignoredReply.current === id) return;
       if (reply.current?.id !== id) {
         reply.current = { id, offset: 0, done: false };
         voiceLog("reply:first-words");
@@ -700,7 +725,12 @@ export function useSpeechChat(options: Options) {
       state.offset += consumed;
       state.done = done;
       if (done) voiceLog("reply:complete", `${text.length} chars`);
-      if (speak) queue.current.push({ text: speak, audio: fetchAudio(speak) });
+      if (speak) {
+        // Prefetch separate sentences: play the first without waiting for a multi-sentence audio file.
+        for (const sentence of speak.match(/[^.!?؟…\n]+[.!?؟…]*\s*/g) ?? [speak]) {
+          if (sentence.trim()) queue.current.push({ text: sentence.trim(), audio: fetchAudio(sentence.trim()) });
+        }
+      }
       void pump();
     },
     [fetchAudio, pump],
@@ -711,10 +741,13 @@ export function useSpeechChat(options: Options) {
     (why = "no reply") => {
       if (!active.current) return;
       voiceLog("reply:failed", why);
+      awaitingReply.current = false;
+      ignoredReply.current = reply.current?.id ?? null;
+      stopSpeaking();
       reply.current = null;
       listen();
     },
-    [listen],
+    [listen, stopSpeaking],
   );
 
   /** Cut the companion off and listen to the user right away. */
@@ -722,6 +755,8 @@ export function useSpeechChat(options: Options) {
     (why = "button") => {
       if (!active.current) return;
       voiceLog("interrupt", why);
+      awaitingReply.current = false;
+      latest.current.onInterrupt?.();
       stopSpeaking();
       // The rest of the interrupted reply is not spoken, even if it is still streaming in.
       ignoredReply.current = reply.current?.id ?? null;
