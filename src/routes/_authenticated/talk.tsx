@@ -344,7 +344,12 @@ function TalkView({
   const startCall = () => {
     setCaptions([]);
     // Free browser voice first; the paid live call only where the browser has no speech recognition.
-    if (speechSupported && speech.start()) return;
+    if (speechSupported) {
+      void speech.start().then((result) => {
+        if (result === "unsupported") voice.start();
+      });
+      return;
+    }
     voice.start();
   };
 
@@ -413,7 +418,7 @@ function TalkView({
   const statusLabel: Record<FaceState, string> = {
     idle: "دکمه‌ی میکروفون را بزن تا حرف بزنیم",
     connecting: "در حال اتصال…",
-    listening: userSpeaking || (speech.active && speech.heard) ? "دارم گوش می‌دم…" : "می‌شنوم، بگو…",
+    listening: userSpeaking || (speech.active && (speech.heard || speech.userTalking)) ? "دارم گوش می‌دم…" : "می‌شنوم، بگو…",
     thinking: "",
     speaking: `${persona.name} داره حرف می‌زنه`,
   };
@@ -563,7 +568,7 @@ function TalkView({
                   <Hand className="size-5" />
                 </Button>
               )}
-              {speech.status === "listening" && speech.heard && (
+              {speech.status === "listening" && (speech.heard || speech.userTalking) && (
                 <Button
                   size="lg"
                   onClick={speech.commitHeard}

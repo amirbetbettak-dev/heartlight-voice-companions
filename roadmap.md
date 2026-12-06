@@ -1,6 +1,12 @@
 # Roadmap — همدم (empathetic AI companion)
 
 ## Current request
+- [x] Ask for microphone permission (Android + browser) before voice starts, with clear Persian messages when refused.
+- [x] Record the microphone in the app and transcribe on the server (/api/stt), independent of the phone's Google speech service; device recognizer only as fallback.
+- [ ] Animated, blinking, glowing robot characters on the persona screen based on the supplied GIF — not started (credits ran out).
+- [ ] Faster chat replies (shorter engine waits, faster engine for voice) — not started (credits ran out).
+- [ ] Tests for the new recording path, full test run, publish and new APK — not done (credits ran out).
+- [ ] Finish remaining open items below where possible.
 - [x] Record animated little robots inspired by the supplied silver/cyan GIF as the future persona-screen direction — no visual replacement in this request.
 - [x] Fix Android stop() deadlock and delayed final recognition results; test silence, errors, interruption and ten turns. Real TTS playback tested in signed-in preview with simulated speech/chat.
 - [x] Keep improved varied chat answers and model; measure real chat latency (~20s first text in one request), prefetch individual sentence audio. No canned replies.

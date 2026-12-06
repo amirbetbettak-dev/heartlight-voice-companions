@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SpeechRecognitionPlugin } from "@capacitor-community/speech-recognition";
 
 import { pickPersianVoice, takeSpeakable } from "@/lib/speech-text";
+import { audioExtension, pickRecordingMime } from "@/lib/stt-text";
 import { voiceLog } from "@/lib/voice-log";
 
 /**
  * Free voice conversation (no paid live session):
- * - hearing: the browser's SpeechRecognition, or Android's own recognizer inside the app (Capacitor plugin,
- *   live partial results so words appear while the user talks);
+ * - hearing (preferred): the app records the microphone itself (MediaRecorder), detects the end of the
+ *   user's turn from loudness, and the server turns the recording into text (/api/stt). This never depends
+ *   on the phone's Google speech service, which may be missing, blocked or lack offline Persian.
+ * - hearing (fallback, when recording or server transcription is unavailable): the browser's
+ *   SpeechRecognition, or Android's own recognizer inside the app (Capacitor plugin, live partial results);
  * - thinking: the normal text chat (/api/chat);
  * - speaking: natural Persian neural voices from /api/tts, sentence by sentence, prefetched while the
  *   previous sentence plays. Falls back to the device's Persian voice, then to captions only.
@@ -50,9 +54,61 @@ function nativeRecognitionAvailable() {
   return Boolean(cap?.isNativePlatform?.() && cap.isPluginAvailable?.("SpeechRecognition"));
 }
 
+/** The app can record the microphone itself and send it to the server for transcription. */
+function recorderSupported() {
+  return (
+    typeof window !== "undefined" &&
+    typeof MediaRecorder !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia)
+  );
+}
+
 /** Whether this device can run the free voice mode (call after hydration). */
 export function browserSpeechSupported() {
-  return nativeRecognitionAvailable() || recognitionCtor() !== null;
+  return recorderSupported() || nativeRecognitionAvailable() || recognitionCtor() !== null;
+}
+
+export type StartResult = "ok" | "denied" | "unsupported";
+
+const MIC_DENIED_APP = "همدم اجازه‌ی میکروفون نداره. از تنظیمات گوشی ← برنامه‌ها ← همدم ← مجوزها، میکروفون رو روشن کن و دوباره بزن.";
+const MIC_DENIED_WEB = "اجازه‌ی میکروفون داده نشد. روی علامت قفل کنار آدرس بزن، میکروفون رو «اجازه» کن و دوباره امتحان کن.";
+
+/**
+ * Ask for every permission voice needs before the conversation starts: Android's RECORD_AUDIO
+ * (inside the app), then the browser/WebView microphone. Returns an open stream when possible.
+ */
+async function requestMicrophone(native: boolean): Promise<{ stream: MediaStream | null; error?: string; nativeGranted: boolean }> {
+  let nativeGranted = false;
+  if (native) {
+    try {
+      const { SpeechRecognition } = await import("@capacitor-community/speech-recognition");
+      let permission = await SpeechRecognition.checkPermissions();
+      if (permission.speechRecognition !== "granted") permission = await SpeechRecognition.requestPermissions();
+      voiceLog("mic:permission", `android ${permission.speechRecognition}`);
+      if (permission.speechRecognition !== "granted") return { stream: null, error: MIC_DENIED_APP, nativeGranted };
+      nativeGranted = true;
+    } catch (error) {
+      voiceLog("mic:permission", `android check failed: ${String(error)}`);
+    }
+  }
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return { stream: null, nativeGranted };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    voiceLog("mic:permission", "granted");
+    return { stream, nativeGranted };
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name ?? "";
+    voiceLog("mic:permission", `denied: ${name} ${String(error)}`);
+    // Inside the app the native permission is enough for the phone's recognizer.
+    if (nativeGranted) return { stream: null, nativeGranted };
+    if (name === "NotAllowedError" || name === "SecurityError") return { stream: null, error: native ? MIC_DENIED_APP : MIC_DENIED_WEB, nativeGranted };
+    if (name === "NotFoundError") return { stream: null, error: "میکروفونی پیدا نشد. یه میکروفون وصل کن و دوباره بزن.", nativeGranted };
+    if (name === "NotReadableError") return { stream: null, error: "میکروفون دست یه برنامه‌ی دیگه‌ست؛ اون رو ببند و دوباره بزن.", nativeGranted };
+    return { stream: null, nativeGranted };
+  }
 }
 
 const isAndroidBrowser = () => typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
@@ -86,6 +142,20 @@ export const VOICE_TIMINGS = {
   bargeInLevel: 0.12,
   bargeInFrames: 5,
   bargeInGraceMs: 450,
+  /** Recording: how often loudness is checked. */
+  recorderTickMs: 60,
+  /** Recording: this much loud audio counts as the user starting to talk. */
+  recorderSpeechMs: 180,
+  /** Recording: quiet after talking before the turn is sent (short breaths never cut the user off). */
+  recorderSilenceMs: 1100,
+  /** Recording: one turn never runs longer than this. */
+  recorderMaxMs: 30_000,
+  /** Recording: no talking for this long starts a fresh, empty recording (no sound, no OS restart). */
+  recorderIdleMs: 15_000,
+  /** Recording: fresh empty recordings in a row before pausing to save battery. */
+  recorderMaxIdleRounds: 4,
+  /** Recording: wait at most this long for the recorder to hand over its audio. */
+  recorderStopGraceMs: 1500,
 };
 
 type Options = {
@@ -159,6 +229,17 @@ export function useSpeechChat(options: Options) {
   const noVoiceNoticed = useRef(false);
   const ignoredReply = useRef<string | null>(null);
   const awaitingReply = useRef(false);
+  /** recorder: our own recording + server transcription. recognizer: the device's speech service. */
+  const engine = useRef<"recorder" | "recognizer">("recognizer");
+  const recorder = useRef<MediaRecorder | null>(null);
+  const noiseFloor = useRef(0.01);
+  const userTalkingRef = useRef(false);
+  const [userTalking, setUserTalkingState] = useState(false);
+  const setUserTalking = useCallback((next: boolean) => {
+    if (userTalkingRef.current === next) return;
+    userTalkingRef.current = next;
+    setUserTalkingState(next);
+  }, []);
 
   const setStatus = useCallback((next: SpeechStatus) => {
     if (statusRef.current !== next) voiceLog(`status:${next}`);
@@ -187,6 +268,18 @@ export function useSpeechChat(options: Options) {
     clearInterval(pollTimer.current);
     stopVad();
     session.current += 1;
+    setUserTalking(false);
+    const media = recorder.current;
+    recorder.current = null;
+    if (media) {
+      media.ondataavailable = null;
+      media.onstop = null;
+      try {
+        if (media.state !== "inactive") media.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
     const rec = recognition.current;
     recognition.current = null;
     if (rec) {
@@ -213,7 +306,7 @@ export function useSpeechChat(options: Options) {
           .finally(() => { clearTimeout(timer); resolve(); });
       });
     }
-  }, [stopVad]);
+  }, [setUserTalking, stopVad]);
 
   const closeMicStream = useCallback(() => {
     stopVad();
@@ -277,18 +370,26 @@ export function useSpeechChat(options: Options) {
     [endHearing, setStatus],
   );
 
-  const finishHeard = useCallback(
+  /** Hand the user's words to the chat. */
+  const deliver = useCallback(
     (text: string) => {
-      if (!active.current || statusRef.current !== "listening" || !text.trim()) return;
       awaitingReply.current = true;
       emptySessions.current = 0;
-      endHearing();
       thinkingSince.current = Date.now();
       setStatus("thinking");
       voiceLog("send", text);
       latest.current.onUtterance(text);
     },
-    [endHearing, setStatus],
+    [setStatus],
+  );
+
+  const finishHeard = useCallback(
+    (text: string) => {
+      if (!active.current || statusRef.current !== "listening" || !text.trim()) return;
+      endHearing();
+      deliver(text);
+    },
+    [deliver, endHearing],
   );
 
   const listenRef = useRef<(manual?: boolean) => void>(() => {});
@@ -541,6 +642,183 @@ export function useSpeechChat(options: Options) {
     [finishHeard, recognitionFailed, sessionEmpty, setHeard],
   );
 
+  // ---------- Hearing by recording (server transcription) ----------
+  const listenRecorderRef = useRef<(mySession: number) => void>(() => {});
+  const idleRounds = useRef(0);
+
+  /** Server transcription is unavailable: continue this conversation with the device's recognizer. */
+  const switchToRecognizer = useCallback((why: string) => {
+    voiceLog("engine:recognizer", why);
+    engine.current = "recognizer";
+    if (nativeRecognitionAvailable()) {
+      // The native recognizer needs the microphone to itself.
+      const stream = micStream.current;
+      micStream.current = null;
+      micAnalyser.current = null;
+      micBuffer.current = null;
+      if (stream) for (const track of stream.getTracks()) track.stop();
+    }
+  }, []);
+
+  const transcribe = useCallback(
+    async (blob: Blob, mySession: number) => {
+      const current = () => active.current && session.current === mySession && statusRef.current === "thinking";
+      voiceLog("stt:send", `${Math.round(blob.size / 1024)} KB`);
+      let text = "";
+      try {
+        const form = new FormData();
+        form.append("audio", blob, `speech.${audioExtension(blob.type)}`);
+        const response = await fetch("/api/stt", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${await latest.current.getToken()}` },
+          body: form,
+        });
+        const data = (await response.json().catch(() => ({}))) as { text?: string; error?: string };
+        if (!current()) return;
+        if (!response.ok) {
+          voiceLog("error:stt", `HTTP ${response.status} ${data.error ?? ""}`);
+          if (response.status === 503 && (nativeRecognitionAvailable() || recognitionCtor())) {
+            switchToRecognizer("server transcription unavailable");
+          } else {
+            latest.current.onError(data.error ?? "صدات به متن تبدیل نشد؛ دوباره بگو.");
+          }
+          listenRef.current(true);
+          return;
+        }
+        text = (data.text ?? "").trim();
+      } catch (error) {
+        if (!current()) return;
+        voiceLog("error:stt", String(error));
+        latest.current.onError("اینترنت قطع شد یا ضعیفه؛ دوباره بگو.");
+        listenRef.current(true);
+        return;
+      }
+      if (!text) {
+        voiceLog("stt:empty");
+        listenRef.current(true);
+        return;
+      }
+      voiceLog("heard", text);
+      setHeard(text);
+      deliver(text);
+    },
+    [deliver, setHeard, switchToRecognizer],
+  );
+
+  /** Stop the current recording and send it for transcription. */
+  const finishRecording = useCallback(
+    (why: string) => {
+      const media = recorder.current;
+      if (!active.current || statusRef.current !== "listening" || !media) return;
+      recorder.current = null; // keep it alive through endHearing so its audio can be collected
+      const chunks = recordedChunks.current;
+      endHearing();
+      const mySession = session.current;
+      idleRounds.current = 0;
+      thinkingSince.current = Date.now();
+      setStatus("thinking");
+      voiceLog("listen:end", why);
+      let sent = false;
+      const send = () => {
+        if (sent) return;
+        sent = true;
+        clearTimeout(grace);
+        media.ondataavailable = null;
+        media.onstop = null;
+        void transcribe(new Blob(chunks, { type: media.mimeType || "audio/webm" }), mySession);
+      };
+      const grace = setTimeout(send, VOICE_TIMINGS.recorderStopGraceMs);
+      media.onstop = send;
+      try {
+        if (media.state === "inactive") send();
+        else media.stop();
+      } catch {
+        send();
+      }
+    },
+    [endHearing, setStatus, transcribe],
+  );
+  const recordedChunks = useRef<Blob[]>([]);
+
+  const listenRecorder = useCallback(
+    (mySession: number) => {
+      const stream = micStream.current;
+      const node = micAnalyser.current;
+      const buf = micBuffer.current;
+      if (!stream || !node || !buf || !stream.getAudioTracks().some((track) => track.readyState === "live")) {
+        switchToRecognizer("microphone stream unavailable");
+        listenRef.current(true);
+        return;
+      }
+      let media: MediaRecorder;
+      try {
+        const mimeType = pickRecordingMime((mime) => MediaRecorder.isTypeSupported?.(mime) ?? false);
+        media = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 32_000 } : undefined);
+      } catch (error) {
+        voiceLog("error:recorder", String(error));
+        switchToRecognizer("recorder unavailable");
+        listenRef.current(true);
+        return;
+      }
+      const chunks: Blob[] = [];
+      recordedChunks.current = chunks;
+      media.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.current = media;
+      try {
+        media.start(250);
+      } catch (error) {
+        recorder.current = null;
+        voiceLog("error:recorder", String(error));
+        switchToRecognizer("recorder failed to start");
+        listenRef.current(true);
+        return;
+      }
+      voiceLog("recorder:start", media.mimeType || "default");
+      const startedAt = Date.now();
+      let loudMs = 0;
+      let quietMs = 0;
+      let spoke = false;
+      vadInterval.current = setInterval(() => {
+        if (!active.current || session.current !== mySession || recorder.current !== media) return;
+        touch();
+        const level = rms(node, buf);
+        const threshold = Math.max(0.02, noiseFloor.current * 3);
+        if (level > threshold) {
+          loudMs += VOICE_TIMINGS.recorderTickMs;
+          quietMs = 0;
+          if (!spoke && loudMs >= VOICE_TIMINGS.recorderSpeechMs) {
+            spoke = true;
+            voiceLog("vad:speech");
+            setUserTalking(true);
+            if (statusRef.current === "listening") emptySessions.current = 0;
+          }
+        } else {
+          quietMs += VOICE_TIMINGS.recorderTickMs;
+          if (!spoke) {
+            loudMs = Math.max(0, loudMs - VOICE_TIMINGS.recorderTickMs);
+            // Learn the room's background noise while the user is quiet.
+            noiseFloor.current = Math.min(0.08, noiseFloor.current * 0.96 + level * 0.04);
+          }
+        }
+        const elapsed = Date.now() - startedAt;
+        if (spoke && quietMs >= VOICE_TIMINGS.recorderSilenceMs) finishRecording("silence");
+        else if (spoke && elapsed >= VOICE_TIMINGS.recorderMaxMs) finishRecording("max length");
+        else if (!spoke && elapsed >= VOICE_TIMINGS.recorderIdleMs) {
+          idleRounds.current += 1;
+          voiceLog("listen:idle", `#${idleRounds.current}`);
+          if (latest.current.mode === "ptt" || idleRounds.current >= VOICE_TIMINGS.recorderMaxIdleRounds) {
+            idleRounds.current = 0;
+            pauseRef.current("long silence");
+          } else listenRef.current(true);
+        }
+      }, VOICE_TIMINGS.recorderTickMs);
+    },
+    [finishRecording, setUserTalking, switchToRecognizer],
+  );
+  listenRecorderRef.current = listenRecorder;
+
   /** Start a listening round. Without `manual`, push-to-talk mode waits for a tap instead. */
   const listen = useCallback(
     (manual = false) => {
@@ -555,7 +833,8 @@ export function useSpeechChat(options: Options) {
       setStatus("listening");
       touch();
       const mySession = session.current;
-      if (nativeRecognitionAvailable()) void listenNative(mySession);
+      if (engine.current === "recorder") listenRecorderRef.current(mySession);
+      else if (nativeRecognitionAvailable()) void listenNative(mySession);
       else listenWeb(mySession);
     },
     [endHearing, listenNative, listenWeb, pause, setHeard, setStatus, stopBargeIn],
@@ -779,10 +1058,15 @@ export function useSpeechChat(options: Options) {
   /** Send whatever was heard immediately without waiting for the silence timer. */
   const commitHeard = useCallback(() => {
     if (!active.current) return;
+    if (engine.current === "recorder") {
+      voiceLog("send:button", "recording");
+      finishRecording("button");
+      return;
+    }
     const text = heardRef.current.trim();
     voiceLog("send:button", text ? "" : "nothing heard yet");
     if (text) finishHeard(text);
-  }, [finishHeard]);
+  }, [finishHeard, finishRecording]);
 
   /** Every wait has a ceiling: a stuck recognizer, reply or playback returns to listening. */
   const checkStuck = useCallback(() => {
@@ -807,12 +1091,25 @@ export function useSpeechChat(options: Options) {
   const checkStuckRef = useRef(checkStuck);
   checkStuckRef.current = checkStuck;
 
-  const start = useCallback(() => {
-    if (!browserSpeechSupported()) return false;
+  const attachMic = useCallback((stream: MediaStream) => {
+    micStream.current = stream;
+    const ctx = audioContext.current;
+    if (!ctx) return false;
+    const node = ctx.createAnalyser();
+    node.fftSize = 256;
+    ctx.createMediaStreamSource(stream).connect(node);
+    micAnalyser.current = node;
+    micBuffer.current = new Uint8Array(new ArrayBuffer(256));
+    return true;
+  }, []);
+
+  /** Start the conversation: ask for the microphone first, then listen. */
+  const start = useCallback(async (): Promise<StartResult> => {
+    if (!browserSpeechSupported()) return "unsupported";
     const native = nativeRecognitionAvailable();
-    voiceLog("start", `${native ? "android app" : "browser"} · ${latest.current.mode === "ptt" ? "push to talk" : "auto"}`);
     active.current = true;
     emptySessions.current = 0;
+    idleRounds.current = 0;
     noVoiceNoticed.current = false;
     ignoredReply.current = null;
     // Create and unlock audio playback inside the tap (required on iOS and in the Android app).
@@ -837,35 +1134,46 @@ export function useSpeechChat(options: Options) {
     } catch {
       voiceLog("audio:unavailable");
     }
-    // Browser only: keep one microphone stream open for voice detection. Never in the Android app,
-    // where it would lock the microphone away from the native recognizer.
-    if (!native && typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && !micStream.current) {
-      void navigator.mediaDevices
-        .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-        .then((stream) => {
-          voiceLog("mic:permission", "granted");
-          if (!active.current) {
-            for (const track of stream.getTracks()) track.stop();
-            return;
-          }
-          micStream.current = stream;
-          const ctx = audioContext.current;
-          if (ctx) {
-            const node = ctx.createAnalyser();
-            node.fftSize = 256;
-            ctx.createMediaStreamSource(stream).connect(node);
-            micAnalyser.current = node;
-            micBuffer.current = new Uint8Array(new ArrayBuffer(256));
-          }
-        })
-        .catch((error) => voiceLog("mic:permission", `denied: ${String(error)}`));
-    }
     if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
+    setStatus("thinking");
+
+    const mic = micStream.current ? { stream: micStream.current, nativeGranted: true } : await requestMicrophone(native);
+    if (!active.current) {
+      if (mic.stream && mic.stream !== micStream.current) for (const track of mic.stream.getTracks()) track.stop();
+      return "ok";
+    }
+    if ("error" in mic && mic.error) {
+      latest.current.onError(mic.error);
+      stop();
+      return "denied";
+    }
+    const stream = mic.stream;
+    if (stream && stream !== micStream.current && recorderSupported() && attachMic(stream)) {
+      engine.current = "recorder";
+    } else if (stream && micStream.current === stream && micAnalyser.current && recorderSupported()) {
+      engine.current = "recorder";
+    } else {
+      engine.current = "recognizer";
+      if (stream && stream !== micStream.current) {
+        // The Android recognizer needs the microphone to itself; the browser keeps it for voice detection.
+        if (native) for (const track of stream.getTracks()) track.stop();
+        else attachMic(stream);
+      }
+      if (!native && !recognitionCtor()) {
+        latest.current.onError("این مرورگر حالت صوتی رو پشتیبانی نمی‌کنه. با Chrome امتحان کن، یا بنویس.");
+        stop();
+        return "unsupported";
+      }
+    }
+    voiceLog(
+      "start",
+      `${native ? "android app" : "browser"} · ${engine.current === "recorder" ? "recording + server" : "device recognizer"} · ${latest.current.mode === "ptt" ? "push to talk" : "auto"}`,
+    );
     clearInterval(watchdog.current);
     watchdog.current = setInterval(() => checkStuckRef.current(), 1000);
     listen(true);
-    return true;
-  }, [listen]);
+    return "ok";
+  }, [attachMic, listen, setStatus, stop]);
 
   /** Loudness (0..1) of the voice being played, for the robot's mouth. */
   const speakerLevel = useCallback(() => {
@@ -888,6 +1196,7 @@ export function useSpeechChat(options: Options) {
     status,
     heard,
     active: status !== "idle",
+    userTalking,
     playingAudio,
     start,
     stop,
