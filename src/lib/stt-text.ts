@@ -5,7 +5,14 @@ const HALLUCINATIONS = [/زیرنویس/, /amara/i, /subtitle/i, /تماشا\s*(
 
 /** Tidy a transcript; returns "" when it is empty or a known silence hallucination. */
 export function cleanTranscript(raw: string | null | undefined): string {
-  const text = (raw ?? "").replace(/\s+/g, " ").trim();
+  const text = (raw ?? "")
+    // Whisper occasionally emits Arabic keyboard variants even for Persian; normalize without rewriting the words.
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/[ـ‏‎]/g, "")
+    .replace(/\s+([،.!؟?])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!text) return "";
   if (HALLUCINATIONS.some((pattern) => pattern.test(text))) return "";
   return text;

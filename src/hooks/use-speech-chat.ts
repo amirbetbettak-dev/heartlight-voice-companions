@@ -95,7 +95,13 @@ async function requestMicrophone(native: boolean): Promise<{ stream: MediaStream
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return { stream: null, nativeGranted };
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+        sampleRate: 48_000,
+      },
     });
     voiceLog("mic:permission", "granted");
     return { stream, nativeGranted };
@@ -146,12 +152,12 @@ export const VOICE_TIMINGS = {
   recorderTickMs: 60,
   /** Recording: this much loud audio counts as the user starting to talk. */
   recorderSpeechMs: 180,
-  /** Recording: quiet after talking before the turn is sent (short breaths never cut the user off). */
-  recorderSilenceMs: 1100,
+  /** Recording: allow a real breath between clauses; only a settled pause ends the user's full turn. */
+  recorderSilenceMs: 1600,
   /** Recording: one turn never runs longer than this. */
-  recorderMaxMs: 30_000,
+  recorderMaxMs: 45_000,
   /** Recording: no talking for this long starts a fresh, empty recording (no sound, no OS restart). */
-  recorderIdleMs: 15_000,
+  recorderIdleMs: 20_000,
   /** Recording: fresh empty recordings in a row before pausing to save battery. */
   recorderMaxIdleRounds: 4,
   /** Recording: wait at most this long for the recorder to hand over its audio. */
@@ -784,7 +790,8 @@ export function useSpeechChat(options: Options) {
         if (!active.current || session.current !== mySession || recorder.current !== media) return;
         touch();
         const level = rms(node, buf);
-        const threshold = Math.max(0.02, noiseFloor.current * 3);
+        // Adaptive noise gate: ignore the room's steady hum and require sustained speech before starting a turn.
+        const threshold = Math.max(0.024, noiseFloor.current * 3.5);
         if (level > threshold) {
           loudMs += VOICE_TIMINGS.recorderTickMs;
           quietMs = 0;

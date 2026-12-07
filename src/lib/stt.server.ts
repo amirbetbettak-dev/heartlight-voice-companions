@@ -17,15 +17,30 @@ export class SttError extends Error {
   }
 }
 
-const PROMPT = "گفت‌وگوی دوستانه و خودمونی به فارسی محاوره‌ای تهرانی.";
+/** Whisper hears the wording, not a translation or a polished essay: keep the speaker's Tehrani voice verbatim. */
+export const PERSIAN_STT_PROMPT =
+  "این فایل، گفت‌وگوی خودمونی یک فارسی‌زبان با رفیقش است؛ لهجه و واژگان محاوره‌ای تهرانی. " +
+  "فقط همان حرف‌های گفته‌شده را با راست‌چین و املای فارسی بنویس؛ ترجمه، خلاصه، ادبی‌سازی یا اضافه‌کردن جمله ممنوع. " +
+  "واژه‌ها و اصطلاح‌های رایج: چطوری، چی شده، چه خبرا، می‌خوام، نمی‌خوام، می‌دونم، نمی‌دونم، می‌رم، میام، نمی‌شه، بذار، بگو ببینم، " +
+  "خونه، خونه‌ت، واسه‌ت، برات، بهت، ازت، باهات، یه‌کم، یه ذره، دمت گرم، مَشتی، ناقلا، داداش، رفیق، عزیزم، قربونت برم، فدات شم، " +
+  "جدی، وای، آخی، نه بابا، ای بابا، ایول، باریکلا، ترکوندی، خیالت تخت، خیالت راحت، حله، پایه‌ام، بی‌خیال بابا، ولش کن، " +
+  "حالم گرفته‌ست، دلم گرفته، اعصابم خورده، رو اعصابمه، کلافه‌م، خسته و کوفته‌م، حوصله‌م سر رفته، سرم شلوغه، دل و دماغ ندارم. " +
+  "واژه‌های نامفهوم را به جمله‌های اداری یا زبان دیگر تبدیل نکن و در سکوت یا نویز هیچ متنی نساز.";
 
-async function groqTranscribe(file: File, key: string): Promise<string> {
+function transcriptionForm(file: File): FormData {
   const form = new FormData();
   form.append("file", file);
   form.append("model", "whisper-large-v3-turbo");
   form.append("language", "fa");
-  form.append("prompt", PROMPT);
+  form.append("prompt", PERSIAN_STT_PROMPT);
+  // Deterministic decoding reduces creative substitutions of unfamiliar colloquial words.
+  form.append("temperature", "0");
   form.append("response_format", "json");
+  return form;
+}
+
+async function groqTranscribe(file: File, key: string): Promise<string> {
+  const form = transcriptionForm(file);
   const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}` },
@@ -37,7 +52,7 @@ async function groqTranscribe(file: File, key: string): Promise<string> {
 }
 
 async function lovableTranscribe(file: File): Promise<string> {
-  const result = await transcribeAudio({ model: "openai/gpt-transcribe", file, language: "fa", prompt: PROMPT });
+  const result = await transcribeAudio({ model: "openai/gpt-transcribe", file, language: "fa", prompt: PERSIAN_STT_PROMPT });
   return typeof result === "string" ? result : (result.text ?? "");
 }
 

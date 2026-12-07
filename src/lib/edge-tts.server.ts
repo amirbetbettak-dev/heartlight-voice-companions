@@ -71,6 +71,14 @@ async function toBytes(data: MessageData) {
   return new Uint8Array(await (data as Blob).arrayBuffer());
 }
 
+/** One persona's fixed neural voice plus its own prosody; text is XML-safe before reaching the speech service. */
+export function speechSsml(text: string, voice: EdgeVoice) {
+  return (
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='fa-IR'>` +
+    `<voice name='${voice.voice}'><prosody pitch='${voice.pitch}' rate='${voice.rate}' volume='+0%'>${escapeXml(text)}</prosody></voice></speak>`
+  );
+}
+
 /** Speak `text` with the given voice; resolves with the complete MP3. */
 export async function synthesizeSpeech(text: string, voice: EdgeVoice): Promise<Uint8Array> {
   const controller = new AbortController();
@@ -111,8 +119,7 @@ export async function synthesizeSpeech(text: string, voice: EdgeVoice): Promise<
     );
     open.send(
       `X-RequestId:${requestId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${timestamp}Z\r\nPath:ssml\r\n\r\n` +
-        `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='fa-IR'>` +
-        `<voice name='${voice.voice}'><prosody pitch='${voice.pitch}' rate='${voice.rate}' volume='+0%'>${escapeXml(text)}</prosody></voice></speak>`,
+        speechSsml(text, voice),
     );
     await done;
     const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);

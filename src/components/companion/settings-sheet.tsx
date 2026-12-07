@@ -3,6 +3,7 @@ import { Brain, Check, ChevronLeft, ChevronRight, LogOut, MessagesSquare, Plus, 
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
+import { PersonaRobot } from "@/components/companion/persona-robot";
 import { RobotFace } from "@/components/companion/robot-face";
 import {
   AlertDialog,
@@ -212,11 +213,12 @@ function PersonaPicker({ personaId, onSelect }: { personaId: PersonaId; onSelect
             data-persona={persona.id}
             onClick={() => onSelect(persona.id)}
             className={cn(
-              "relative flex flex-col items-center gap-2 rounded-2xl border bg-card p-4 text-center transition",
+              "persona-card group relative flex flex-col items-center gap-2 overflow-hidden rounded-3xl border bg-card p-3 text-center transition",
               selected ? "border-glow shadow-glow" : "border-border hover:border-glow/50",
             )}
           >
-            <RobotFace persona={persona} state="idle" expression={selected ? "happy" : "neutral"} size="sm" className="w-20" />
+            <span className="pointer-events-none absolute inset-x-5 top-5 h-28 rounded-full bg-glow-soft blur-2xl" />
+            <PersonaRobot persona={persona} active={selected} className="relative h-36 w-28" />
             <span className="flex items-center gap-1.5">
               <span className="text-lg font-bold text-glow">{persona.name}</span>
               <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{persona.genderLabel}</span>

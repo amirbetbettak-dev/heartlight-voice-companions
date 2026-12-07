@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { speechSsml } from "./edge-tts.server";
 import { edgeSecMsGec } from "./edge-tts-token";
 import { PERSONAS } from "./personas";
 
@@ -27,6 +28,18 @@ describe("persona voices", () => {
   it("men always speak with the male Persian voice", () => {
     for (const persona of PERSONAS.filter((p) => p.gender === "male")) {
       expect(persona.tts.voice).toBe("fa-IR-FaridNeural");
+    }
+  });
+  it("gives all four personas distinct rate and pitch in both neural and device speech", () => {
+    expect(new Set(PERSONAS.map((persona) => `${persona.tts.pitch}/${persona.tts.rate}`)).size).toBe(4);
+    expect(new Set(PERSONAS.map((persona) => `${persona.speech.pitch}/${persona.speech.rate}`)).size).toBe(4);
+  });
+  it("puts each fixed voice and its own prosody into the actual TTS request", () => {
+    for (const persona of PERSONAS) {
+      const ssml = speechSsml("دمت گرم & قربونت <برم>", persona.tts);
+      expect(ssml).toContain(`<voice name='${persona.tts.voice}'>`);
+      expect(ssml).toContain(`pitch='${persona.tts.pitch}' rate='${persona.tts.rate}'`);
+      expect(ssml).toContain("دمت گرم &#38; قربونت &#60;برم&#62;");
     }
   });
 });

@@ -81,6 +81,12 @@
   --color-google-text: var(--google-text);
   --color-frost: var(--frost);
   --color-frost-border: var(--frost-border);
+  --color-robot-armor: var(--robot-armor);
+  --color-robot-armor-highlight: var(--robot-armor-highlight);
+  --color-robot-armor-shade: var(--robot-armor-shade);
+  --color-robot-chrome: var(--robot-chrome);
+  --color-robot-joint: var(--robot-joint);
+  --color-robot-visor: var(--robot-visor);
   --font-sans: "Vazirmatn", ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -114,6 +120,13 @@
   --face-shell: oklch(0.22 0.032 232);
   --face-shell-edge: oklch(0.38 0.045 218);
   --face-screen: oklch(0.105 0.02 238);
+  --robot-armor: oklch(0.94 0.018 220);
+  --robot-armor-highlight: oklch(0.995 0.004 220);
+  --robot-armor-shade: oklch(0.53 0.04 232);
+  --robot-chrome: oklch(0.76 0.035 220);
+  --robot-joint: oklch(0.18 0.035 240);
+  --robot-visor: oklch(0.12 0.035 248);
+  --robot-visor-sheen: oklch(0.29 0.05 235);
   /* Google sign-in button dark theme (brand-mandated values). */
   --google-surface: #131314;
   --google-border: #8e918f;
@@ -234,6 +247,84 @@
 
 @media (prefers-reduced-motion: reduce) {
   .face-part { transition: none; }
+}
+
+/* Persona picker: a compact articulated chrome robot, animated entirely in SVG/CSS. */
+.persona-robot {
+  overflow: visible;
+  filter: drop-shadow(0 12px 12px oklch(0.04 0.02 240 / 48%));
+}
+.persona-robot-body {
+  transform-origin: center bottom;
+  animation: persona-robot-float 4.2s ease-in-out infinite;
+}
+.persona-robot-head {
+  transform-box: fill-box;
+  transform-origin: center 82%;
+  animation: persona-robot-head 6s ease-in-out infinite;
+  transition: transform 320ms ease;
+}
+.persona-robot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: persona-robot-blink 5.2s linear infinite;
+  animation-delay: var(--robot-blink-delay, 0s);
+}
+.persona-robot-arm {
+  transform-box: fill-box;
+  transform-origin: 85% 15%;
+}
+.persona-robot-selected .persona-robot-arm {
+  animation: persona-robot-wave 1.5s ease-in-out infinite;
+}
+.persona-robot-selected .persona-robot-head {
+  animation-duration: 3.4s;
+}
+.persona-robot-core {
+  animation: persona-robot-core 2.4s ease-in-out infinite;
+}
+.persona-robot-shadow {
+  transform-origin: center;
+  animation: persona-robot-shadow 4.2s ease-in-out infinite;
+}
+.persona-robot-taraneh { --robot-blink-delay: -1.4s; }
+.persona-robot-arash { --robot-blink-delay: -2.8s; }
+.persona-robot-kian { --robot-blink-delay: -4.1s; }
+.persona-card:hover .persona-robot-head { transform: rotate(-3deg) translateY(-2px); }
+
+@keyframes persona-robot-float {
+  0%, 100% { transform: translateY(1px); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes persona-robot-head {
+  0%, 100% { transform: rotate(-1.5deg); }
+  45% { transform: rotate(2deg); }
+  70% { transform: rotate(0); }
+}
+@keyframes persona-robot-blink {
+  0%, 43%, 47%, 82%, 86%, 100% { transform: scaleY(1); }
+  45%, 84% { transform: scaleY(0.08); }
+}
+@keyframes persona-robot-wave {
+  0%, 100% { transform: rotate(0); }
+  50% { transform: rotate(12deg) translateY(-2px); }
+}
+@keyframes persona-robot-core {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+@keyframes persona-robot-shadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.7; }
+  50% { transform: scaleX(0.88); opacity: 0.48; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .persona-robot-body,
+  .persona-robot-head,
+  .persona-robot-eyes,
+  .persona-robot-arm,
+  .persona-robot-core,
+  .persona-robot-shadow { animation: none; }
 }
 
 @utility bg-landing-aurora {

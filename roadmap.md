@@ -1,20 +1,13 @@
 # Roadmap — همدم (empathetic AI companion)
 
 ## Current request
-- [x] Prioritize configured Groq over OpenRouter for chat and support GROQ_API_KEY / GROQ_APIKEY in chat and server transcription; 30 focused tests pass.
-- [x] Ask for microphone permission (Android + browser) before voice starts, with clear Persian messages when refused.
-- [x] Record the microphone in the app and transcribe on the server (/api/stt), independent of the phone's Google speech service; device recognizer only as fallback.
-- [ ] Animated, blinking, glowing robot characters on the persona screen based on the supplied GIF — not started (credits ran out).
-- [ ] Faster chat replies (shorter engine waits, faster engine for voice) — not started (credits ran out).
-- [ ] Tests for the new recording path, full test run, publish and new APK — not done (credits ran out).
-- [ ] Finish remaining open items below where possible.
-- [x] Record animated little robots inspired by the supplied silver/cyan GIF as the future persona-screen direction — no visual replacement in this request.
-- [x] Fix Android stop() deadlock and delayed final recognition results; test silence, errors, interruption and ten turns. Real TTS playback tested in signed-in preview with simulated speech/chat.
-- [x] Keep improved varied chat answers and model; measure real chat latency (~20s first text in one request), prefetch individual sentence audio. No canned replies.
-- [x] Finish auto/PTT controls and diagnostic report; remove obsolete offline tests; all 66 tests and preview checks pass.
-- [x] Add phone testing checklist in docs/android-voice-checklist.md; wire recognizer compatibility fix into existing APK workflow.
+- [ ] Improve Persian conversational STT with explicit fa language, rich Tehrani prompt, and complete-utterance recording/silence handling without destabilizing voice.
+- [ ] Strengthen the four distinct Tehrani speaking identities and remove repetitive greetings/clichés.
+- [ ] Keep each persona's voice gender fixed while differentiating rate and pitch; preserve and test the full audio chain.
+- [ ] Replace persona icons/cards with animated silver-armored, neon-eyed pseudo-3D robots inspired by the supplied GIF.
+- [ ] Run focused and full tests plus browser checks of voice and persona UI; preserve guest/Google sign-in and leave SMS/domain work unchanged.
 - [ ] Verify on a real Android microphone — requires the user's phone and a newly published version/APK.
-- [ ] Verify newly built APK and hosted voice end-to-end — requires publication and successful GitHub Actions run; not produced or observed in this turn.
+- [ ] Verify newly built APK and hosted voice end-to-end — requires publication and successful GitHub Actions run.
 
 - [x] Backend: Google sign-in, tables for settings / messages / memory
 - [x] Four personas (2 female, 2 male) with distinct voices and tones

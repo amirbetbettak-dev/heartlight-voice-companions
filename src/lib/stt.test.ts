@@ -7,7 +7,7 @@ vi.mock("@lovable.dev/ai-gateway", () => ({
 }));
 
 import { transcribeAudio } from "@lovable.dev/ai-gateway";
-import { transcribePersian } from "./stt.server";
+import { PERSIAN_STT_PROMPT, transcribePersian } from "./stt.server";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -22,6 +22,11 @@ describe("Groq transcription secret aliases", () => {
       if (!(init?.body instanceof FormData)) throw new Error("Missing audio form");
       expect(init.body.get("model")).toBe("whisper-large-v3-turbo");
       expect(init.body.get("language")).toBe("fa");
+      expect(init.body.get("temperature")).toBe("0");
+      expect(init.body.get("prompt")).toBe(PERSIAN_STT_PROMPT);
+      expect(PERSIAN_STT_PROMPT).toContain("دمت گرم");
+      expect(PERSIAN_STT_PROMPT).toContain("اعصابم خورده");
+      expect(PERSIAN_STT_PROMPT).toContain("ترجمه، خلاصه، ادبی‌سازی یا اضافه‌کردن جمله ممنوع");
       return Response.json({ text: "امروز خیلی خوشحالم" });
     });
     vi.stubGlobal("fetch", request);
