@@ -1,9 +1,9 @@
 // Server-side speech-to-text for voice mode: the user's recorded audio becomes Persian text here,
 // so voice never depends on the phone's own (Google) speech service.
-// Order: Groq Whisper when GROQ_API_KEY is set (free tier), then Lovable AI transcription.
+// Order: Groq Whisper when GROQ_API_KEY or GROQ_APIKEY is set, then Lovable AI transcription.
 import { GatewayError, PaymentRequiredError, transcribeAudio } from "@lovable.dev/ai-gateway";
 
-import { cleanApiKey } from "@/lib/ai-provider.server";
+import { cleanApiKey, resolveGroqKey } from "@/lib/ai-provider.server";
 import { cleanTranscript } from "@/lib/stt-text";
 
 /** `status` is what /api/stt returns; 503 means "no transcriber works right now" so the app may use the phone's recognizer. */
@@ -42,7 +42,7 @@ async function lovableTranscribe(file: File): Promise<string> {
 }
 
 export async function transcribePersian(file: File, env: Record<string, string | undefined>): Promise<string> {
-  const groqKey = cleanApiKey(env["GROQ_API_KEY"]);
+  const groqKey = resolveGroqKey(env);
   if (groqKey) {
     try {
       return cleanTranscript(await groqTranscribe(file, groqKey));

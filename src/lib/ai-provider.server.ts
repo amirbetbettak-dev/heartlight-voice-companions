@@ -20,19 +20,21 @@ export type ChatProviderConfig = {
 
 type Env = Record<string, string | undefined>;
 
+const GROQ_ENV_KEYS = ["GROQ_API_KEY", "GROQ_APIKEY"];
+
 const CUSTOM_PROVIDERS: Array<{
   kind: Exclude<ProviderKind, "lovable">;
   envKeys: string[];
   baseURL: string;
   model: string;
 }> = [
+  { kind: "groq", envKeys: GROQ_ENV_KEYS, baseURL: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b" },
   {
     kind: "openrouter",
     envKeys: ["OPENROUTER_API_KEY", "OPENROUTER_", "OPENROUTER_KEY", "OPENROUTER"],
     baseURL: "https://openrouter.ai/api/v1",
     model: "google/gemma-4-31b-it:free",
   },
-  { kind: "groq", envKeys: ["GROQ_API_KEY"], baseURL: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b" },
   {
     kind: "gemini",
     envKeys: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
@@ -68,7 +70,14 @@ export function cleanApiKey(raw: string | undefined): string | undefined {
 
 /** Pick the AI service from environment secrets. First usable custom key wins; otherwise Lovable AI. */
 export function resolveChatProvider(env: Env): ChatProviderConfig {
-  return resolveProviderChain(env)[0]!;
+  const provider = resolveProviderChain(env)[0];
+  if (!provider) throw new AiConfigError("کلید هوش مصنوعی پیدا نشد.");
+  return provider;
+}
+
+/** Share Groq secret aliases and key cleaning between chat and transcription. */
+export function resolveGroqKey(env: Env): string | undefined {
+  return firstKey(env, GROQ_ENV_KEYS).key;
 }
 
 function firstKey(env: Env, names: string[]): { key?: string; unusable: boolean } {
@@ -83,8 +92,8 @@ function firstKey(env: Env, names: string[]): { key?: string; unusable: boolean 
 }
 
 /**
- * The ordered list of AI engines for text chat: the main free OpenRouter model, other free
- * OpenRouter models good at Persian, then Groq, Gemini and OpenAI when their keys exist, and
+ * The ordered list of AI engines for text chat: Groq first when configured, then the main free
+ * OpenRouter model and its Persian-capable backups, then Gemini and OpenAI when configured, and
  * Lovable AI last. /api/chat moves to the next engine when one is silent or fails.
  */
 export function resolveProviderChain(env: Env): ChatProviderConfig[] {
@@ -101,7 +110,9 @@ export function resolveProviderChain(env: Env): ChatProviderConfig[] {
       chain.push({ ...base, model: primary, fallbackModels: openRouterModels(primary, OPENROUTER_FALLBACK_MODELS) });
       for (const backup of OPENROUTER_BACKUP_ENGINES) {
         if (backup[0] === primary) continue;
-        chain.push({ ...base, model: backup[0]!, fallbackModels: openRouterModels(backup[0]!, backup.slice(1)) });
+        const backupModel = backup[0];
+        if (!backupModel) continue;
+        chain.push({ ...base, model: backupModel, fallbackModels: openRouterModels(backupModel, backup.slice(1)) });
       }
     } else {
       chain.push({ ...base, model: (chain.length === 0 && modelOverride) || provider.model });

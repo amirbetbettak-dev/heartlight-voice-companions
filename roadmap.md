@@ -1,6 +1,7 @@
 # Roadmap — همدم (empathetic AI companion)
 
 ## Current request
+- [x] Prioritize configured Groq over OpenRouter for chat and support GROQ_API_KEY / GROQ_APIKEY in chat and server transcription; 30 focused tests pass.
 - [x] Ask for microphone permission (Android + browser) before voice starts, with clear Persian messages when refused.
 - [x] Record the microphone in the app and transcribe on the server (/api/stt), independent of the phone's Google speech service; device recognizer only as fallback.
 - [ ] Animated, blinking, glowing robot characters on the persona screen based on the supplied GIF — not started (credits ran out).
