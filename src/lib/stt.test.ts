@@ -7,7 +7,7 @@ vi.mock("@lovable.dev/ai-gateway", () => ({
 }));
 
 import { transcribeAudio } from "@lovable.dev/ai-gateway";
-import { PERSIAN_STT_PROMPT, transcribePersian } from "./stt.server";
+import { PERSIAN_STT_PROMPT, STT_PROMPT_MAX_CHARS, transcribePersian } from "./stt.server";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -28,7 +28,7 @@ describe("Groq transcription secret aliases", () => {
         expect(init.body.get("prompt")).toBe(PERSIAN_STT_PROMPT);
         expect(PERSIAN_STT_PROMPT).toContain("دمت گرم");
         expect(PERSIAN_STT_PROMPT).toContain("اعصابم خورده");
-        expect(PERSIAN_STT_PROMPT).toContain("ترجمه، خلاصه، ادبی‌سازی یا اضافه‌کردن جمله ممنوع");
+        expect(PERSIAN_STT_PROMPT).toContain("بدون ترجمه");
         return Response.json({ text: "امروز خیلی خوشحالم" });
       });
       vi.stubGlobal("fetch", request);
@@ -57,5 +57,42 @@ describe("Groq transcription secret aliases", () => {
       }),
     ).toBe("حالم خوبه");
     expect(request).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Groq transcription resilience", () => {
+  const key = { GROQ_API_KEY: "gsk_0123456789abcdef0123456789" };
+  const audio = () => new File(["audio"], "voice.webm", { type: "audio/webm" });
+  const form = (init?: RequestInit) => {
+    if (!(init?.body instanceof FormData)) throw new Error("Missing audio form");
+    return init.body;
+  };
+
+  it("keeps the Persian hint within Groq's 896-character prompt limit", () => {
+    expect(STT_PROMPT_MAX_CHARS).toBe(896);
+    expect([...PERSIAN_STT_PROMPT].length).toBeLessThanOrEqual(STT_PROMPT_MAX_CHARS);
+  });
+
+  it("retries without the hint when Groq rejects the request", async () => {
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      form(init).has("prompt")
+        ? Response.json({ error: { code: "invalid_prompt" } }, { status: 400 })
+        : Response.json({ text: "سلام داداش" }),
+    );
+    vi.stubGlobal("fetch", request);
+    expect(await transcribePersian(audio(), key)).toBe("سلام داداش");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(transcribeAudio).not.toHaveBeenCalled();
+  });
+
+  it("uses the second Whisper model when the first is rate-limited", async () => {
+    const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      form(init).get("model") === "whisper-large-v3-turbo"
+        ? Response.json({ error: { message: "rate limit" } }, { status: 429 })
+        : Response.json({ text: "خسته‌م" }),
+    );
+    vi.stubGlobal("fetch", request);
+    expect(await transcribePersian(audio(), key)).toBe("خسته‌م");
+    expect(form(request.mock.calls[1]?.[1]).get("model")).toBe("whisper-large-v3");
   });
 });

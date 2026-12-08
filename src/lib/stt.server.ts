@@ -18,38 +18,74 @@ export class SttError extends Error {
 }
 
 /** Whisper hears the wording, not a translation or a polished essay: keep the speaker's Tehrani voice verbatim. */
+/**
+ * Whisper hears the wording, not a translation or a polished essay: keep the speaker's Tehrani voice verbatim.
+ * Groq rejects prompts longer than 896 characters (HTTP 400), so this stays well under that.
+ */
 export const PERSIAN_STT_PROMPT =
-  "این فایل، گفت‌وگوی خودمونی یک فارسی‌زبان با رفیقش است؛ لهجه و واژگان محاوره‌ای تهرانی. " +
-  "فقط همان حرف‌های گفته‌شده را با راست‌چین و املای فارسی بنویس؛ ترجمه، خلاصه، ادبی‌سازی یا اضافه‌کردن جمله ممنوع. " +
-  "واژه‌ها و اصطلاح‌های رایج: چطوری، چی شده، چه خبرا، می‌خوام، نمی‌خوام، می‌دونم، نمی‌دونم، می‌رم، میام، نمی‌شه، بذار، بگو ببینم، " +
-  "خونه، خونه‌ت، واسه‌ت، برات، بهت، ازت، باهات، یه‌کم، یه ذره، دمت گرم، مَشتی، ناقلا، داداش، رفیق، عزیزم، قربونت برم، فدات شم، " +
-  "جدی، وای، آخی، نه بابا، ای بابا، ایول، باریکلا، ترکوندی، خیالت تخت، خیالت راحت، حله، پایه‌ام، بی‌خیال بابا، ولش کن، " +
-  "حالم گرفته‌ست، دلم گرفته، اعصابم خورده، رو اعصابمه، کلافه‌م، خسته و کوفته‌م، حوصله‌م سر رفته، سرم شلوغه، دل و دماغ ندارم. " +
-  "واژه‌های نامفهوم را به جمله‌های اداری یا زبان دیگر تبدیل نکن و در سکوت یا نویز هیچ متنی نساز.";
+  "گفت‌وگوی خودمونی تهرانی؛ همون حرف‌ها رو با املای فارسی بنویس، بدون ترجمه یا ادبی‌کردن. " +
+  "چطوری، چی شده، چه خبرا، می‌خوام، نمی‌دونم، نمی‌شه، بذار، بگو ببینم، یه‌کم، برات، باهات، " +
+  "دمت گرم، داداش، رفیق، عزیزم، قربونت برم، نه بابا، ای بابا، ایول، خیالت راحت، حله، ولش کن، " +
+  "حالم گرفته‌ست، دلم گرفته، اعصابم خورده، کلافه‌م، خسته‌م، حوصله‌م سر رفته، سرم شلوغه.";
 
-function transcriptionForm(file: File): FormData {
+/** Groq's documented limit for the Whisper `prompt` field. */
+export const STT_PROMPT_MAX_CHARS = 896;
+
+/** Each Whisper model has its own rate limit on Groq, so the second one still works when the first is busy. */
+export const GROQ_STT_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"];
+
+export function transcriptionForm(file: File, model = "whisper-large-v3-turbo", withPrompt = true): FormData {
   const form = new FormData();
   form.append("file", file);
-  form.append("model", "whisper-large-v3-turbo");
+  form.append("model", model);
   form.append("language", "fa");
-  form.append("prompt", PERSIAN_STT_PROMPT);
+  if (withPrompt) form.append("prompt", PERSIAN_STT_PROMPT);
   // Deterministic decoding reduces creative substitutions of unfamiliar colloquial words.
   form.append("temperature", "0");
   form.append("response_format", "json");
   return form;
 }
 
-async function groqTranscribe(file: File, key: string): Promise<string> {
-  const form = transcriptionForm(file);
+class GroqSttHttpError extends Error {
+  constructor(
+    readonly status: number,
+    body: string,
+  ) {
+    super(`Groq STT HTTP ${status}: ${body.slice(0, 200)}`);
+  }
+}
+
+async function groqRequest(file: File, key: string, model: string, withPrompt: boolean): Promise<string> {
   const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}` },
-    body: form,
+    body: transcriptionForm(file, model, withPrompt),
   });
-  if (!response.ok)
-    throw new Error(`Groq STT HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
+  if (!response.ok) throw new GroqSttHttpError(response.status, await response.text());
   const data = (await response.json()) as { text?: string };
   return data.text ?? "";
+}
+
+/** Try each Groq Whisper model; a rejected request (400) is retried once without the prompt. */
+async function groqTranscribe(file: File, key: string): Promise<string> {
+  let lastError: unknown;
+  for (const model of GROQ_STT_MODELS) {
+    try {
+      return await groqRequest(file, key, model, true);
+    } catch (error) {
+      lastError = error;
+      if (error instanceof GroqSttHttpError && error.status === 400) {
+        try {
+          return await groqRequest(file, key, model, false);
+        } catch (retryError) {
+          lastError = retryError;
+        }
+      }
+      if (error instanceof GroqSttHttpError && (error.status === 401 || error.status === 403)) break;
+      console.warn("Groq transcription model failed", model, error);
+    }
+  }
+  throw lastError;
 }
 
 async function lovableTranscribe(file: File): Promise<string> {

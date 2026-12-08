@@ -22,6 +22,12 @@ type Env = Record<string, string | undefined>;
 
 const GROQ_ENV_KEYS = ["GROQ_API_KEY", "GROQ_APIKEY"];
 
+/**
+ * Groq's free tier allows only 8,000 tokens per minute per model, so a busy main model falls
+ * through to these, each with its own separate per-minute budget.
+ */
+export const GROQ_BACKUP_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
+
 const CUSTOM_PROVIDERS: Array<{
   kind: Exclude<ProviderKind, "lovable">;
   envKeys: string[];
@@ -115,7 +121,11 @@ export function resolveProviderChain(env: Env): ChatProviderConfig[] {
         chain.push({ ...base, model: backupModel, fallbackModels: openRouterModels(backupModel, backup.slice(1)) });
       }
     } else {
-      chain.push({ ...base, model: (chain.length === 0 && modelOverride) || provider.model });
+      const primary = (chain.length === 0 && modelOverride) || provider.model;
+      chain.push({ ...base, model: primary });
+      if (provider.kind === "groq") {
+        for (const backup of GROQ_BACKUP_MODELS) if (backup !== primary) chain.push({ ...base, model: backup });
+      }
     }
   }
   const lovableKey = cleanApiKey(env["LOVABLE_API_KEY"]);
@@ -243,6 +253,7 @@ export function chatModel(config: ChatProviderConfig, fetchImpl?: typeof fetch) 
     ...(config.kind === "openrouter" ? { fetch: withOpenRouterFallback(fetch, config.fallbackModels ?? OPENROUTER_FALLBACK_MODELS) } : {}),
   });
   // gpt-oss on Groq thinks first; keep that short so the reply starts quickly.
-  const providerOptions = config.kind === "groq" ? { openai: { reasoningEffort: "low" } } : {};
+  const providerOptions =
+    config.kind === "groq" && config.model.startsWith("openai/gpt-oss") ? { openai: { reasoningEffort: "low" } } : {};
   return { model: provider.chat(config.model) as LanguageModel, providerOptions };
 }

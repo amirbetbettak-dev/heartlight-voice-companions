@@ -38,13 +38,24 @@ describe("resolveChatProvider", () => {
       LOVABLE_API_KEY: "lovable-test",
     });
     expect(chain[0]).toMatchObject({ kind: "groq", model: "openai/gpt-oss-120b" });
-    expect(chain.map(({ kind }) => kind)).toEqual(["groq", "openrouter", "openrouter", "gemini", "openai", "lovable"]);
+    expect(chain.map(({ kind }) => kind)).toEqual([
+      "groq", "groq", "groq", "openrouter", "openrouter", "gemini", "openai", "lovable",
+    ]);
+  });
+
+  it("falls through to Groq models with their own per-minute budget before other services", () => {
+    const chain = resolveProviderChain({ GROQ_API_KEY: "gq", OPENROUTER_API_KEY: "or" });
+    expect(chain.slice(0, 3).map(({ model }) => model)).toEqual([
+      "openai/gpt-oss-120b",
+      "qwen/qwen3.8-27b",
+      "openai/gpt-oss-20b",
+    ]);
   });
 
   it("applies AI_MODEL to Groq rather than the OpenRouter fallback when both are configured", () => {
     const chain = resolveProviderChain({ GROQ_APIKEY: "gq", OPENROUTER_API_KEY: "or", AI_MODEL: "llama-3.3-70b-versatile" });
     expect(chain[0]).toMatchObject({ kind: "groq", model: "llama-3.3-70b-versatile" });
-    expect(chain[1]).toMatchObject({ kind: "openrouter", model: "google/gemma-4-31b-it:free" });
+    expect(chain[3]).toMatchObject({ kind: "openrouter", model: "google/gemma-4-31b-it:free" });
   });
 
   it("uses OpenAI when OPENAI_API_KEY is set", () => {
