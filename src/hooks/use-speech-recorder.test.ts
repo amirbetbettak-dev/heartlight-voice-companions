@@ -17,19 +17,31 @@ class FakeAnalyser {
 class FakeAudioContext {
   state = "running";
   destination = {};
-  createAnalyser() { return new FakeAnalyser(); }
-  createMediaStreamSource() { return { connect: vi.fn() }; }
+  createAnalyser() {
+    return new FakeAnalyser();
+  }
+  createMediaStreamSource() {
+    return { connect: vi.fn() };
+  }
   createBufferSource() {
     return { buffer: null, onended: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn() };
   }
-  createBuffer() { return { duration: 0 }; }
-  resume() { return Promise.resolve(); }
-  close() { return Promise.resolve(); }
+  createBuffer() {
+    return { duration: 0 };
+  }
+  resume() {
+    return Promise.resolve();
+  }
+  close() {
+    return Promise.resolve();
+  }
 }
 
 class FakeRecorder {
   static instances: FakeRecorder[] = [];
-  static isTypeSupported() { return true; }
+  static isTypeSupported() {
+    return true;
+  }
   state = "inactive";
   mimeType: string;
   ondataavailable: ((event: { data: Blob }) => void) | null = null;
@@ -39,7 +51,9 @@ class FakeRecorder {
     this.mimeType = options?.mimeType ?? "audio/webm";
     FakeRecorder.instances.push(this);
   }
-  start() { this.state = "recording"; }
+  start() {
+    this.state = "recording";
+  }
   stop() {
     this.state = "inactive";
     queueMicrotask(() => {
@@ -58,22 +72,28 @@ const stream = {
 function mount() {
   const onUtterance = vi.fn();
   const onError = vi.fn();
-  const hook = renderHook(() => useSpeechChat({
-    personaId: "nazanin",
-    gender: "female",
-    tuning: { pitch: 1.12, rate: 1.06 },
-    mode: "auto",
-    getToken: async () => "test-token",
-    onUtterance,
-    onError,
-    onNoVoice: vi.fn(),
-  }));
-  act(() => { void hook.result.current.start(); });
+  const hook = renderHook(() =>
+    useSpeechChat({
+      personaId: "nazanin",
+      gender: "female",
+      tuning: { pitch: 1.12, rate: 1.06 },
+      mode: "auto",
+      getToken: async () => "test-token",
+      onUtterance,
+      onError,
+      onNoVoice: vi.fn(),
+    }),
+  );
+  act(() => {
+    void hook.result.current.start();
+  });
   return { ...hook, onUtterance, onError };
 }
 
 async function tick(ms = 0) {
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 async function speakThenPause(ms = VOICE_TIMINGS.recorderSilenceMs) {
@@ -95,10 +115,13 @@ beforeEach(() => {
     value: { getUserMedia: vi.fn(async () => stream) },
   });
   vi.stubGlobal("MediaRecorder", FakeRecorder);
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-    if (String(input) === "/api/stt") return Response.json({ text: "این حرف کامل من بود" });
-    return Response.json({ error: "voice unavailable" }, { status: 502 });
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/stt") return Response.json({ text: "این حرف کامل من بود" });
+      return Response.json({ error: "voice unavailable" }, { status: 502 });
+    }),
+  );
 });
 
 afterEach(() => {
@@ -142,7 +165,12 @@ describe("recorded microphone + server STT", () => {
   });
 
   it("returns to a fresh recording after a transcription network failure", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("offline");
+      }),
+    );
     const { result, onError } = mount();
     await tick(50);
     await speakThenPause();

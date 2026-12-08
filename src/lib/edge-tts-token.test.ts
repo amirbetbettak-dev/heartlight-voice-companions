@@ -31,8 +31,12 @@ describe("persona voices", () => {
     }
   });
   it("gives all four personas distinct rate and pitch in both neural and device speech", () => {
-    expect(new Set(PERSONAS.map((persona) => `${persona.tts.pitch}/${persona.tts.rate}`)).size).toBe(4);
-    expect(new Set(PERSONAS.map((persona) => `${persona.speech.pitch}/${persona.speech.rate}`)).size).toBe(4);
+    expect(
+      new Set(PERSONAS.map((persona) => `${persona.tts.pitch}/${persona.tts.rate}`)).size,
+    ).toBe(4);
+    expect(
+      new Set(PERSONAS.map((persona) => `${persona.speech.pitch}/${persona.speech.rate}`)).size,
+    ).toBe(4);
   });
   it("puts each fixed voice and its own prosody into the actual TTS request", () => {
     for (const persona of PERSONAS) {

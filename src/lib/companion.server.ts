@@ -78,7 +78,11 @@ ${samples}`;
 const FINAL_CHECK =
   "یادآوری آخر: فقط مثل یک تهرانی واقعی که با رفیق صمیمی‌اش چت می‌کند حرف بزن؛ گرم، نرم، خودمونی و با حس خوب. هیچ کلمه‌ی کتابی، افغانستانی، انگلیسی یا ترجمه‌ای ننویس.";
 
-export function textInstructions(persona: Persona, memory: string, source: "text" | "voice" = "text") {
+export function textInstructions(
+  persona: Persona,
+  memory: string,
+  source: "text" | "voice" = "text",
+) {
   return [
     persona.style,
     `هویت کلامی ${persona.name} در همهٔ جواب‌ها ثابت است؛ لحن بقیهٔ شخصیت‌ها را تقلید نکن. صدای پایه و جنسیتت عوض نمی‌شود و فقط احساس بیانت با موضوع تغییر می‌کند.`,
@@ -181,7 +185,11 @@ export async function refreshMemory(
   userId: string,
   options: { force?: boolean; minNew?: number } = {},
 ) {
-  const current = await supabase.from("user_memory").select("summary, updated_at").eq("user_id", userId).maybeSingle();
+  const current = await supabase
+    .from("user_memory")
+    .select("summary, updated_at")
+    .eq("user_id", userId)
+    .maybeSingle();
   const since = current.data?.updated_at ?? "1970-01-01T00:00:00Z";
   const fresh = await supabase
     .from("messages")
@@ -196,7 +204,10 @@ export async function refreshMemory(
   if (!options.force && messages.length < (options.minNew ?? 6)) return { updated: false };
 
   const transcript = messages
-    .map((message) => `${message.role === "user" ? "کاربر" : "همدم"}: ${message.content.slice(0, 1200)}`)
+    .map(
+      (message) =>
+        `${message.role === "user" ? "کاربر" : "همدم"}: ${message.content.slice(0, 1200)}`,
+    )
     .join("\n");
   let summary = "";
   let lastError: unknown = null;

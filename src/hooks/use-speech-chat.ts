@@ -27,7 +27,8 @@ type Recognition = {
   continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
+  onresult:
+    ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   onstart: (() => void) | null;
@@ -39,11 +40,17 @@ type Recognition = {
 type RecognitionCtor = new () => Recognition;
 type ListenerHandle = { remove: () => Promise<void> };
 
-type CapacitorGlobal = { isNativePlatform?: () => boolean; isPluginAvailable?: (name: string) => boolean };
+type CapacitorGlobal = {
+  isNativePlatform?: () => boolean;
+  isPluginAvailable?: (name: string) => boolean;
+};
 
 function recognitionCtor(): RecognitionCtor | null {
   if (typeof window === "undefined") return null;
-  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
+  const w = window as unknown as {
+    SpeechRecognition?: RecognitionCtor;
+    webkitSpeechRecognition?: RecognitionCtor;
+  };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
@@ -71,28 +78,35 @@ export function browserSpeechSupported() {
 
 export type StartResult = "ok" | "denied" | "unsupported";
 
-const MIC_DENIED_APP = "همدم اجازه‌ی میکروفون نداره. از تنظیمات گوشی ← برنامه‌ها ← همدم ← مجوزها، میکروفون رو روشن کن و دوباره بزن.";
-const MIC_DENIED_WEB = "اجازه‌ی میکروفون داده نشد. روی علامت قفل کنار آدرس بزن، میکروفون رو «اجازه» کن و دوباره امتحان کن.";
+const MIC_DENIED_APP =
+  "همدم اجازه‌ی میکروفون نداره. از تنظیمات گوشی ← برنامه‌ها ← همدم ← مجوزها، میکروفون رو روشن کن و دوباره بزن.";
+const MIC_DENIED_WEB =
+  "اجازه‌ی میکروفون داده نشد. روی علامت قفل کنار آدرس بزن، میکروفون رو «اجازه» کن و دوباره امتحان کن.";
 
 /**
  * Ask for every permission voice needs before the conversation starts: Android's RECORD_AUDIO
  * (inside the app), then the browser/WebView microphone. Returns an open stream when possible.
  */
-async function requestMicrophone(native: boolean): Promise<{ stream: MediaStream | null; error?: string; nativeGranted: boolean }> {
+async function requestMicrophone(
+  native: boolean,
+): Promise<{ stream: MediaStream | null; error?: string; nativeGranted: boolean }> {
   let nativeGranted = false;
   if (native) {
     try {
       const { SpeechRecognition } = await import("@capacitor-community/speech-recognition");
       let permission = await SpeechRecognition.checkPermissions();
-      if (permission.speechRecognition !== "granted") permission = await SpeechRecognition.requestPermissions();
+      if (permission.speechRecognition !== "granted")
+        permission = await SpeechRecognition.requestPermissions();
       voiceLog("mic:permission", `android ${permission.speechRecognition}`);
-      if (permission.speechRecognition !== "granted") return { stream: null, error: MIC_DENIED_APP, nativeGranted };
+      if (permission.speechRecognition !== "granted")
+        return { stream: null, error: MIC_DENIED_APP, nativeGranted };
       nativeGranted = true;
     } catch (error) {
       voiceLog("mic:permission", `android check failed: ${String(error)}`);
     }
   }
-  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return { stream: null, nativeGranted };
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia)
+    return { stream: null, nativeGranted };
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -110,14 +124,26 @@ async function requestMicrophone(native: boolean): Promise<{ stream: MediaStream
     voiceLog("mic:permission", `denied: ${name} ${String(error)}`);
     // Inside the app the native permission is enough for the phone's recognizer.
     if (nativeGranted) return { stream: null, nativeGranted };
-    if (name === "NotAllowedError" || name === "SecurityError") return { stream: null, error: native ? MIC_DENIED_APP : MIC_DENIED_WEB, nativeGranted };
-    if (name === "NotFoundError") return { stream: null, error: "میکروفونی پیدا نشد. یه میکروفون وصل کن و دوباره بزن.", nativeGranted };
-    if (name === "NotReadableError") return { stream: null, error: "میکروفون دست یه برنامه‌ی دیگه‌ست؛ اون رو ببند و دوباره بزن.", nativeGranted };
+    if (name === "NotAllowedError" || name === "SecurityError")
+      return { stream: null, error: native ? MIC_DENIED_APP : MIC_DENIED_WEB, nativeGranted };
+    if (name === "NotFoundError")
+      return {
+        stream: null,
+        error: "میکروفونی پیدا نشد. یه میکروفون وصل کن و دوباره بزن.",
+        nativeGranted,
+      };
+    if (name === "NotReadableError")
+      return {
+        stream: null,
+        error: "میکروفون دست یه برنامه‌ی دیگه‌ست؛ اون رو ببند و دوباره بزن.",
+        nativeGranted,
+      };
     return { stream: null, nativeGranted };
   }
 }
 
-const isAndroidBrowser = () => typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+const isAndroidBrowser = () =>
+  typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 export const VOICE_TIMINGS = {
   /** Silence after a final phrase before the turn is sent (short breaths never cut the user off). */
@@ -309,7 +335,10 @@ export function useSpeechChat(options: Options) {
         const timer = setTimeout(resolve, VOICE_TIMINGS.nativeStopGraceMs);
         void (nativePlugin.current?.stop() ?? Promise.resolve())
           .catch(() => {})
-          .finally(() => { clearTimeout(timer); resolve(); });
+          .finally(() => {
+            clearTimeout(timer);
+            resolve();
+          });
       });
     }
   }, [setUserTalking, stopVad]);
@@ -350,7 +379,8 @@ export function useSpeechChat(options: Options) {
       }
     }
     setPlayingAudio(false);
-    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (typeof window !== "undefined" && "speechSynthesis" in window)
+      window.speechSynthesis.cancel();
   }, [stopBargeIn]);
 
   const stop = useCallback(() => {
@@ -478,10 +508,14 @@ export function useSpeechChat(options: Options) {
         nativePlugin.current = SpeechRecognition;
         if (!nativePermissionOk.current) {
           let permission = await SpeechRecognition.checkPermissions();
-          if (permission.speechRecognition !== "granted") permission = await SpeechRecognition.requestPermissions();
+          if (permission.speechRecognition !== "granted")
+            permission = await SpeechRecognition.requestPermissions();
           voiceLog("mic:permission", permission.speechRecognition);
           if (permission.speechRecognition !== "granted") {
-            recognitionFailed("اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.", true);
+            recognitionFailed(
+              "اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.",
+              true,
+            );
             return;
           }
           nativePermissionOk.current = true;
@@ -513,7 +547,10 @@ export function useSpeechChat(options: Options) {
           voiceLog(`recognizer:${data.status}`);
           if (data.status === "stopped") {
             clearTimeout(endTimer.current);
-            endTimer.current = setTimeout(() => finish("recognizer stopped"), text.trim() ? VOICE_TIMINGS.nativeSilenceMs : VOICE_TIMINGS.nativeFinalGraceMs);
+            endTimer.current = setTimeout(
+              () => finish("recognizer stopped"),
+              text.trim() ? VOICE_TIMINGS.nativeSilenceMs : VOICE_TIMINGS.nativeFinalGraceMs,
+            );
           }
         });
         nativeHandles.current.push(partial, state);
@@ -524,11 +561,21 @@ export function useSpeechChat(options: Options) {
         }
         nativeListening.current = true;
         touch();
-        const result = await SpeechRecognition.start({ language: "fa-IR", maxResults: 1, partialResults: true, popup: false });
+        const result = await SpeechRecognition.start({
+          language: "fa-IR",
+          maxResults: 1,
+          partialResults: true,
+          popup: false,
+        });
         if (!current()) return;
         // Some recognizers return only final words from start(), even with partialResults enabled.
         const finalWords = result.matches?.[0]?.trim();
-        if (finalWords) { text = finalWords; setHeard(finalWords); finish("final result"); return; }
+        if (finalWords) {
+          text = finalWords;
+          setHeard(finalWords);
+          finish("final result");
+          return;
+        }
         voiceLog("recognizer:start", "native live");
         // With live results the recognizer's own errors never reach the app: check that it still runs.
         let checking = false;
@@ -541,7 +588,10 @@ export function useSpeechChat(options: Options) {
               if (!listening && current() && !done) {
                 clearInterval(pollTimer.current);
                 clearTimeout(endTimer.current);
-                endTimer.current = setTimeout(() => finish("recognizer ended"), VOICE_TIMINGS.nativeFinalGraceMs);
+                endTimer.current = setTimeout(
+                  () => finish("recognizer ended"),
+                  VOICE_TIMINGS.nativeFinalGraceMs,
+                );
               }
             })
             .catch(() => {})
@@ -555,11 +605,20 @@ export function useSpeechChat(options: Options) {
         const message = error instanceof Error ? error.message : String(error);
         voiceLog("error:native", message);
         if (/permission/i.test(message)) {
-          recognitionFailed("اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.", true);
+          recognitionFailed(
+            "اجازه‌ی میکروفون داده نشده. از تنظیمات گوشی به همدم اجازه‌ی میکروفون بده.",
+            true,
+          );
         } else if (/not available|unavailable/i.test(message)) {
-          recognitionFailed("تشخیص گفتار روی این گوشی فعال نیست. برنامه‌ی Google را نصب یا به‌روز کن.", true);
+          recognitionFailed(
+            "تشخیص گفتار روی این گوشی فعال نیست. برنامه‌ی Google را نصب یا به‌روز کن.",
+            true,
+          );
         } else if (/network/i.test(message)) {
-          recognitionFailed("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن و دوباره بزن.", false);
+          recognitionFailed(
+            "تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن و دوباره بزن.",
+            false,
+          );
         } else {
           sessionEmpty(`native error: ${message}`);
         }
@@ -619,11 +678,20 @@ export function useSpeechChat(options: Options) {
           return; // onend follows.
         }
         if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          recognitionFailed("اجازه‌ی میکروفون داده نشده. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.", true);
+          recognitionFailed(
+            "اجازه‌ی میکروفون داده نشده. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.",
+            true,
+          );
         } else if (event.error === "language-not-supported") {
-          recognitionFailed("این مرورگر تشخیص گفتار فارسی ندارد. با Chrome امتحان کن، یا بنویس.", true);
+          recognitionFailed(
+            "این مرورگر تشخیص گفتار فارسی ندارد. با Chrome امتحان کن، یا بنویس.",
+            true,
+          );
         } else if (event.error === "network") {
-          recognitionFailed("تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن و دوباره بزن.", false);
+          recognitionFailed(
+            "تشخیص گفتار به اینترنت نیاز دارد؛ اتصالت را بررسی کن و دوباره بزن.",
+            false,
+          );
         } else if (event.error === "audio-capture") {
           recognitionFailed("میکروفون پیدا نشد یا برنامه‌ی دیگری از آن استفاده می‌کند.", false);
         } else {
@@ -668,7 +736,8 @@ export function useSpeechChat(options: Options) {
 
   const transcribe = useCallback(
     async (blob: Blob, mySession: number) => {
-      const current = () => active.current && session.current === mySession && statusRef.current === "thinking";
+      const current = () =>
+        active.current && session.current === mySession && statusRef.current === "thinking";
       voiceLog("stt:send", `${Math.round(blob.size / 1024)} KB`);
       let text = "";
       try {
@@ -751,15 +820,25 @@ export function useSpeechChat(options: Options) {
       const stream = micStream.current;
       const node = micAnalyser.current;
       const buf = micBuffer.current;
-      if (!stream || !node || !buf || !stream.getAudioTracks().some((track) => track.readyState === "live")) {
+      if (
+        !stream ||
+        !node ||
+        !buf ||
+        !stream.getAudioTracks().some((track) => track.readyState === "live")
+      ) {
         switchToRecognizer("microphone stream unavailable");
         listenRef.current(true);
         return;
       }
       let media: MediaRecorder;
       try {
-        const mimeType = pickRecordingMime((mime) => MediaRecorder.isTypeSupported?.(mime) ?? false);
-        media = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 32_000 } : undefined);
+        const mimeType = pickRecordingMime(
+          (mime) => MediaRecorder.isTypeSupported?.(mime) ?? false,
+        );
+        media = new MediaRecorder(
+          stream,
+          mimeType ? { mimeType, audioBitsPerSecond: 32_000 } : undefined,
+        );
       } catch (error) {
         voiceLog("error:recorder", String(error));
         switchToRecognizer("recorder unavailable");
@@ -815,7 +894,10 @@ export function useSpeechChat(options: Options) {
         else if (!spoke && elapsed >= VOICE_TIMINGS.recorderIdleMs) {
           idleRounds.current += 1;
           voiceLog("listen:idle", `#${idleRounds.current}`);
-          if (latest.current.mode === "ptt" || idleRounds.current >= VOICE_TIMINGS.recorderMaxIdleRounds) {
+          if (
+            latest.current.mode === "ptt" ||
+            idleRounds.current >= VOICE_TIMINGS.recorderMaxIdleRounds
+          ) {
             idleRounds.current = 0;
             pauseRef.current("long silence");
           } else listenRef.current(true);
@@ -860,24 +942,27 @@ export function useSpeechChat(options: Options) {
       }, VOICE_TIMINGS.audioFetchMs);
       void (async () => {
         try {
-      const response = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "content-type": "application/json", Authorization: `Bearer ${await latest.current.getToken()}` },
-        body: JSON.stringify({ text, personaId: latest.current.personaId }),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        voiceLog("error:tts", `HTTP ${response.status}`);
-        resolve(null);
-        return;
-      }
-      resolve(await ctx.decodeAudioData(await response.arrayBuffer()));
-    } catch (error) {
-      voiceLog("error:tts", controller.signal.aborted ? "timed out" : String(error));
-      resolve(null);
-    } finally {
-      clearTimeout(timer);
-    }
+          const response = await fetch("/api/tts", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              Authorization: `Bearer ${await latest.current.getToken()}`,
+            },
+            body: JSON.stringify({ text, personaId: latest.current.personaId }),
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            voiceLog("error:tts", `HTTP ${response.status}`);
+            resolve(null);
+            return;
+          }
+          resolve(await ctx.decodeAudioData(await response.arrayBuffer()));
+        } catch (error) {
+          voiceLog("error:tts", controller.signal.aborted ? "timed out" : String(error));
+          resolve(null);
+        } finally {
+          clearTimeout(timer);
+        }
       })();
     });
   }, []);
@@ -892,7 +977,8 @@ export function useSpeechChat(options: Options) {
       const startedAt = Date.now();
       let hot = 0;
       bargeInterval.current = setInterval(() => {
-        if (!active.current || gen !== generation.current || statusRef.current !== "speaking") return;
+        if (!active.current || gen !== generation.current || statusRef.current !== "speaking")
+          return;
         if (Date.now() - startedAt < VOICE_TIMINGS.bargeInGraceMs) return;
         hot = rms(node, buf) > VOICE_TIMINGS.bargeInLevel ? hot + 1 : 0;
         if (hot >= VOICE_TIMINGS.bargeInFrames) interruptRef.current("user talked over");
@@ -903,14 +989,24 @@ export function useSpeechChat(options: Options) {
       return;
     }
     // Android app: the native recognizer is off while the companion talks, so borrow the mic briefly.
-    if (!nativeRecognitionAvailable() || !navigator.mediaDevices?.getUserMedia || !audioContext.current) return;
+    if (
+      !nativeRecognitionAvailable() ||
+      !navigator.mediaDevices?.getUserMedia ||
+      !audioContext.current
+    )
+      return;
     const gen = generation.current;
     bargeInterval.current = setInterval(() => {}, 1000);
     void navigator.mediaDevices
       .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
       .then((stream) => {
         const ctx = audioContext.current;
-        if (!active.current || gen !== generation.current || statusRef.current !== "speaking" || !ctx) {
+        if (
+          !active.current ||
+          gen !== generation.current ||
+          statusRef.current !== "speaking" ||
+          !ctx
+        ) {
           for (const track of stream.getTracks()) track.stop();
           return;
         }
@@ -971,7 +1067,8 @@ export function useSpeechChat(options: Options) {
     }
 
     // The natural voice failed: use the device's Persian voice if it has one, otherwise captions only.
-    const synth = typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
+    const synth =
+      typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
     const voice = synth ? pickPersianVoice(synth.getVoices(), latest.current.gender) : null;
     if (synth && voice) {
       voiceLog("speak:device-voice");
@@ -1014,7 +1111,8 @@ export function useSpeechChat(options: Options) {
       if (speak) {
         // Prefetch separate sentences: play the first without waiting for a multi-sentence audio file.
         for (const sentence of speak.match(/[^.!?؟…\n]+[.!?؟…]*\s*/g) ?? [speak]) {
-          if (sentence.trim()) queue.current.push({ text: sentence.trim(), audio: fetchAudio(sentence.trim()) });
+          if (sentence.trim())
+            queue.current.push({ text: sentence.trim(), audio: fetchAudio(sentence.trim()) });
         }
       }
       void pump();
@@ -1080,15 +1178,25 @@ export function useSpeechChat(options: Options) {
     if (!active.current) return;
     const now = Date.now();
     const state = statusRef.current;
-    if (state === "listening" && !vadWaiting.current && now - lastActivity.current > VOICE_TIMINGS.listenWatchdogMs) {
+    if (
+      state === "listening" &&
+      !vadWaiting.current &&
+      now - lastActivity.current > VOICE_TIMINGS.listenWatchdogMs
+    ) {
       voiceLog("watchdog", "recognizer silent — restarting");
       if (heardRef.current.trim()) finishHeard(heardRef.current.trim());
       else sessionEmpty("watchdog");
-    } else if (state === "thinking" && now - thinkingSince.current > VOICE_TIMINGS.thinkingWatchdogMs) {
+    } else if (
+      state === "thinking" &&
+      now - thinkingSince.current > VOICE_TIMINGS.thinkingWatchdogMs
+    ) {
       voiceLog("watchdog", "no reply — listening again");
       latest.current.onError("جواب نرسید؛ دوباره بگو.");
       replyFailed("watchdog");
-    } else if (state === "speaking" && now - lastActivity.current > VOICE_TIMINGS.speakingWatchdogMs) {
+    } else if (
+      state === "speaking" &&
+      now - lastActivity.current > VOICE_TIMINGS.speakingWatchdogMs
+    ) {
       voiceLog("watchdog", "playback stuck — listening again");
       stopSpeaking();
       reply.current = null;
@@ -1122,7 +1230,9 @@ export function useSpeechChat(options: Options) {
     // Create and unlock audio playback inside the tap (required on iOS and in the Android app).
     try {
       if (!audioContext.current) {
-        const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const Ctor =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new Ctor();
         const node = ctx.createAnalyser();
         node.fftSize = 512;
@@ -1144,9 +1254,12 @@ export function useSpeechChat(options: Options) {
     if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
     setStatus("thinking");
 
-    const mic = micStream.current ? { stream: micStream.current, nativeGranted: true } : await requestMicrophone(native);
+    const mic = micStream.current
+      ? { stream: micStream.current, nativeGranted: true }
+      : await requestMicrophone(native);
     if (!active.current) {
-      if (mic.stream && mic.stream !== micStream.current) for (const track of mic.stream.getTracks()) track.stop();
+      if (mic.stream && mic.stream !== micStream.current)
+        for (const track of mic.stream.getTracks()) track.stop();
       return "ok";
     }
     if ("error" in mic && mic.error) {
@@ -1157,7 +1270,12 @@ export function useSpeechChat(options: Options) {
     const stream = mic.stream;
     if (stream && stream !== micStream.current && recorderSupported() && attachMic(stream)) {
       engine.current = "recorder";
-    } else if (stream && micStream.current === stream && micAnalyser.current && recorderSupported()) {
+    } else if (
+      stream &&
+      micStream.current === stream &&
+      micAnalyser.current &&
+      recorderSupported()
+    ) {
       engine.current = "recorder";
     } else {
       engine.current = "recognizer";
@@ -1167,7 +1285,9 @@ export function useSpeechChat(options: Options) {
         else attachMic(stream);
       }
       if (!native && !recognitionCtor()) {
-        latest.current.onError("این مرورگر حالت صوتی رو پشتیبانی نمی‌کنه. با Chrome امتحان کن، یا بنویس.");
+        latest.current.onError(
+          "این مرورگر حالت صوتی رو پشتیبانی نمی‌کنه. با Chrome امتحان کن، یا بنویس.",
+        );
         stop();
         return "unsupported";
       }

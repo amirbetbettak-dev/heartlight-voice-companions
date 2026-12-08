@@ -46,17 +46,26 @@ async function groqTranscribe(file: File, key: string): Promise<string> {
     headers: { Authorization: `Bearer ${key}` },
     body: form,
   });
-  if (!response.ok) throw new Error(`Groq STT HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
+  if (!response.ok)
+    throw new Error(`Groq STT HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
   const data = (await response.json()) as { text?: string };
   return data.text ?? "";
 }
 
 async function lovableTranscribe(file: File): Promise<string> {
-  const result = await transcribeAudio({ model: "openai/gpt-transcribe", file, language: "fa", prompt: PERSIAN_STT_PROMPT });
+  const result = await transcribeAudio({
+    model: "openai/gpt-transcribe",
+    file,
+    language: "fa",
+    prompt: PERSIAN_STT_PROMPT,
+  });
   return typeof result === "string" ? result : (result.text ?? "");
 }
 
-export async function transcribePersian(file: File, env: Record<string, string | undefined>): Promise<string> {
+export async function transcribePersian(
+  file: File,
+  env: Record<string, string | undefined>,
+): Promise<string> {
   const groqKey = resolveGroqKey(env);
   if (groqKey) {
     try {
@@ -65,12 +74,14 @@ export async function transcribePersian(file: File, env: Record<string, string |
       console.warn("Groq transcription failed, trying Lovable AI", error);
     }
   }
-  if (!cleanApiKey(env["LOVABLE_API_KEY"])) throw new SttError("سرویس تبدیل صدا به متن تنظیم نشده.", 503);
+  if (!cleanApiKey(env["LOVABLE_API_KEY"]))
+    throw new SttError("سرویس تبدیل صدا به متن تنظیم نشده.", 503);
   try {
     return cleanTranscript(await lovableTranscribe(file));
   } catch (error) {
     console.error("Transcription failed", error instanceof GatewayError ? error.toJSON() : error);
-    if (error instanceof PaymentRequiredError) throw new SttError("اعتبار سرویس تبدیل صدا تمام شده.", 503);
+    if (error instanceof PaymentRequiredError)
+      throw new SttError("اعتبار سرویس تبدیل صدا تمام شده.", 503);
     throw new SttError("تبدیل صدا به متن ممکن نشد؛ دوباره بگو.", 502);
   }
 }

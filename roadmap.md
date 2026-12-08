@@ -1,11 +1,12 @@
 # Roadmap — همدم (empathetic AI companion)
 
 ## Current request
-- [ ] Improve Persian conversational STT with explicit fa language, rich Tehrani prompt, and complete-utterance recording/silence handling without destabilizing voice.
-- [ ] Strengthen the four distinct Tehrani speaking identities and remove repetitive greetings/clichés.
-- [ ] Keep each persona's voice gender fixed while differentiating rate and pitch; preserve and test the full audio chain.
-- [ ] Replace persona icons/cards with animated silver-armored, neon-eyed pseudo-3D robots inspired by the supplied GIF.
-- [ ] Run focused and full tests plus browser checks of voice and persona UI; preserve guest/Google sign-in and leave SMS/domain work unchanged.
+
+- [x] Improve Persian conversational STT with explicit fa language, rich Tehrani prompt, adaptive noise gating and 1.6-second end-of-speech silence; recording + server STT tested.
+- [x] Strengthen the four distinct Tehrani speaking identities and remove repetitive greetings/clichés.
+- [x] Keep each persona's voice gender fixed while differentiating rate and pitch; preserve and test the full audio chain, including ten recorded turns.
+- [x] Replace persona icons/cards with animated silver-armored, neon-eyed pseudo-3D robots inspired by the supplied GIF; verified in mobile Chromium.
+- [x] Run focused and full tests plus browser checks of voice and persona UI; 84 tests pass, typecheck/build pass, no browser console errors; guest/Google sign-in and SMS/domain work unchanged.
 - [ ] Verify on a real Android microphone — requires the user's phone and a newly published version/APK.
 - [ ] Verify newly built APK and hosted voice end-to-end — requires publication and successful GitHub Actions run.
 

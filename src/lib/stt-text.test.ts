@@ -4,7 +4,9 @@ import { cleanTranscript } from "./stt-text";
 
 describe("Persian transcript cleanup", () => {
   it("normalizes Arabic keyboard variants without changing colloquial wording", () => {
-    expect(cleanTranscript("  چطوري   رفيق؟  مي‌خوام برم خونه  ")).toBe("چطوری رفیق؟ می‌خوام برم خونه");
+    expect(cleanTranscript("  چطوري   رفيق؟  مي‌خوام برم خونه  ")).toBe(
+      "چطوری رفیق؟ می‌خوام برم خونه",
+    );
   });
 
   it("drops known noise/silence hallucinations", () => {

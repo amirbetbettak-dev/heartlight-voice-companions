@@ -1,5 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, Check, ChevronLeft, ChevronRight, LogOut, MessagesSquare, Plus, Trash2, UserRound } from "lucide-react";
+import {
+  Brain,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  MessagesSquare,
+  Plus,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -17,7 +27,13 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   clearAllConversations,
   clearMemory,
@@ -81,14 +97,26 @@ function Confirm({
   );
 }
 
-function MenuRow({ icon, title, hint, onClick }: { icon: ReactNode; title: string; hint: string; onClick: () => void }) {
+function MenuRow({
+  icon,
+  title,
+  hint,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint: string;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       className="flex w-full items-center gap-3 rounded-2xl border border-border bg-card/70 p-3.5 text-start transition hover:border-glow/50 hover:bg-card"
     >
-      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-glow-soft text-glow">{icon}</span>
+      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-glow-soft text-glow">
+        {icon}
+      </span>
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{title}</span>
         <span className="block truncate text-xs text-muted-foreground">{hint}</span>
@@ -102,7 +130,9 @@ const dateFormat = new Intl.DateTimeFormat("fa-IR", { month: "long", day: "numer
 const timeFormat = new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit" });
 function when(iso: string) {
   const date = new Date(iso);
-  return date.toDateString() === new Date().toDateString() ? timeFormat.format(date) : dateFormat.format(date);
+  return date.toDateString() === new Date().toDateString()
+    ? timeFormat.format(date)
+    : dateFormat.format(date);
 }
 
 export function SettingsSheet(props: Props) {
@@ -123,7 +153,11 @@ export function SettingsSheet(props: Props) {
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="left" dir="rtl" className="flex w-full flex-col gap-0 border-border bg-background p-0 sm:max-w-md">
+      <SheetContent
+        side="left"
+        dir="rtl"
+        className="flex w-full flex-col gap-0 border-border bg-background p-0 sm:max-w-md"
+      >
         <SheetHeader className="space-y-1 border-b border-border px-5 pb-4 pt-6 text-start">
           {view !== "main" && (
             <button
@@ -142,7 +176,15 @@ export function SettingsSheet(props: Props) {
           {view === "main" && (
             <div className="flex flex-col gap-3">
               <MenuRow
-                icon={<RobotFace persona={persona} state="idle" expression="happy" size="xs" className="w-8" />}
+                icon={
+                  <RobotFace
+                    persona={persona}
+                    state="idle"
+                    expression="happy"
+                    size="xs"
+                    className="w-8"
+                  />
+                }
                 title="شخصیت و صدا"
                 hint={`${persona.name} · ${persona.voiceLabel}`}
                 onClick={() => onViewChange("persona")}
@@ -162,7 +204,9 @@ export function SettingsSheet(props: Props) {
               <AccountCard account={account} onSignOut={props.onSignOut} />
             </div>
           )}
-          {view === "persona" && <PersonaPicker personaId={personaId} onSelect={props.onSelectPersona} />}
+          {view === "persona" && (
+            <PersonaPicker personaId={personaId} onSelect={props.onSelectPersona} />
+          )}
           {view === "history" && <History {...props} enabled={open} />}
           {view === "memory" && <MemoryView enabled={open} />}
         </div>
@@ -174,7 +218,11 @@ export function SettingsSheet(props: Props) {
 function AccountCard({ account, onSignOut }: { account: Props["account"]; onSignOut: () => void }) {
   const label = account.isAnonymous
     ? "مهمان"
-    : account.name || account.email || (account.phone ? formatPhone(account.phone.startsWith("+") ? account.phone : `+${account.phone}`) : "");
+    : account.name ||
+      account.email ||
+      (account.phone
+        ? formatPhone(account.phone.startsWith("+") ? account.phone : `+${account.phone}`)
+        : "");
   return (
     <div className="mt-4 rounded-2xl border border-border bg-card/40 p-4">
       <div className="flex items-center gap-3">
@@ -186,20 +234,35 @@ function AccountCard({ account, onSignOut }: { account: Props["account"]; onSign
             {label}
           </p>
           {account.isAnonymous ? (
-            <p className="text-xs leading-5 text-muted-foreground">با خروج از حساب مهمان، گفت‌وگوها پاک می‌شوند.</p>
+            <p className="text-xs leading-5 text-muted-foreground">
+              با خروج از حساب مهمان، گفت‌وگوها پاک می‌شوند.
+            </p>
           ) : (
-            account.name && account.email && <p className="truncate text-xs text-muted-foreground">{account.email}</p>
+            account.name &&
+            account.email && (
+              <p className="truncate text-xs text-muted-foreground">{account.email}</p>
+            )
           )}
         </div>
       </div>
-      <Button variant="ghost" className="mt-3 w-full justify-center gap-2 rounded-xl text-muted-foreground" onClick={onSignOut}>
+      <Button
+        variant="ghost"
+        className="mt-3 w-full justify-center gap-2 rounded-xl text-muted-foreground"
+        onClick={onSignOut}
+      >
         <LogOut className="size-4" /> خروج از حساب
       </Button>
     </div>
   );
 }
 
-function PersonaPicker({ personaId, onSelect }: { personaId: PersonaId; onSelect: (id: PersonaId) => void }) {
+function PersonaPicker({
+  personaId,
+  onSelect,
+}: {
+  personaId: PersonaId;
+  onSelect: (id: PersonaId) => void;
+}) {
   return (
     <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="انتخاب شخصیت">
       {PERSONAS.map((persona) => {
@@ -221,10 +284,14 @@ function PersonaPicker({ personaId, onSelect }: { personaId: PersonaId; onSelect
             <PersonaRobot persona={persona} active={selected} className="relative h-36 w-28" />
             <span className="flex items-center gap-1.5">
               <span className="text-lg font-bold text-glow">{persona.name}</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{persona.genderLabel}</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                {persona.genderLabel}
+              </span>
             </span>
             <span className="text-xs text-foreground/80">{persona.tagline}</span>
-            <span className="text-[11px] leading-5 text-muted-foreground">{persona.voiceLabel}</span>
+            <span className="text-[11px] leading-5 text-muted-foreground">
+              {persona.voiceLabel}
+            </span>
             {selected && (
               <span className="absolute end-2.5 top-2.5 grid size-5 place-items-center rounded-full bg-glow text-glow-foreground">
                 <Check className="size-3" />
@@ -249,12 +316,18 @@ function History({
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<PersonaId>(personaId);
   const conversations = useQuery({ ...conversationsQuery, enabled });
-  const list = (conversations.data ?? []).filter((conversation) => conversation.personaId === filter);
+  const list = (conversations.data ?? []).filter(
+    (conversation) => conversation.personaId === filter,
+  );
   const filterPersona = getPersona(filter);
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-card/60 p-1.5" role="tablist" aria-label="شخصیت">
+      <div
+        className="grid grid-cols-4 gap-1.5 rounded-2xl bg-card/60 p-1.5"
+        role="tablist"
+        aria-label="شخصیت"
+      >
         {PERSONAS.map((persona) => (
           <button
             key={persona.id}
@@ -265,7 +338,9 @@ function History({
             onClick={() => setFilter(persona.id)}
             className={cn(
               "rounded-xl py-2 text-sm font-medium transition",
-              filter === persona.id ? "bg-glow-soft text-glow" : "text-muted-foreground hover:text-foreground",
+              filter === persona.id
+                ? "bg-glow-soft text-glow"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {persona.name}
@@ -273,14 +348,22 @@ function History({
         ))}
       </div>
 
-      <Button data-persona={filter} onClick={() => onNewConversation(filter)} className="h-11 gap-2 rounded-xl">
+      <Button
+        data-persona={filter}
+        onClick={() => onNewConversation(filter)}
+        className="h-11 gap-2 rounded-xl"
+      >
         <Plus className="size-4" /> گفت‌وگوی جدید با {filterPersona.name}
       </Button>
 
       <ul className="flex flex-col gap-2">
-        {conversations.isLoading && <li className="py-6 text-center text-sm text-muted-foreground">در حال بارگذاری…</li>}
+        {conversations.isLoading && (
+          <li className="py-6 text-center text-sm text-muted-foreground">در حال بارگذاری…</li>
+        )}
         {!conversations.isLoading && list.length === 0 && (
-          <li className="py-6 text-center text-sm text-muted-foreground">هنوز گفت‌وگویی با {filterPersona.name} نداری.</li>
+          <li className="py-6 text-center text-sm text-muted-foreground">
+            هنوز گفت‌وگویی با {filterPersona.name} نداری.
+          </li>
         )}
         {list.map((conversation) => {
           const active = conversation.id === conversationId;
@@ -318,7 +401,12 @@ function History({
                   }
                 }}
                 trigger={
-                  <Button variant="ghost" size="icon" className="me-1 shrink-0 rounded-full text-muted-foreground" aria-label="پاک کردن گفت‌وگو">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="me-1 shrink-0 rounded-full text-muted-foreground"
+                    aria-label="پاک کردن گفت‌وگو"
+                  >
                     <Trash2 className="size-4" />
                   </Button>
                 }
@@ -342,7 +430,10 @@ function History({
             }
           }}
           trigger={
-            <Button variant="ghost" className="mt-2 gap-2 self-center rounded-xl text-xs text-muted-foreground">
+            <Button
+              variant="ghost"
+              className="mt-2 gap-2 self-center rounded-xl text-xs text-muted-foreground"
+            >
               <Trash2 className="size-3.5" /> پاک کردن همه‌ی گفت‌وگوها
             </Button>
           }
@@ -357,7 +448,8 @@ function MemoryView({ enabled }: { enabled: boolean }) {
   const memory = useQuery({ ...memoryQuery, enabled });
   const items = memoryItems(memory.data?.summary ?? "");
 
-  if (memory.isLoading) return <p className="py-6 text-center text-sm text-muted-foreground">در حال بارگذاری…</p>;
+  if (memory.isLoading)
+    return <p className="py-6 text-center text-sm text-muted-foreground">در حال بارگذاری…</p>;
 
   return (
     <div className="flex flex-col gap-4">
@@ -365,21 +457,27 @@ function MemoryView({ enabled }: { enabled: boolean }) {
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border px-6 py-10 text-center">
           <Brain className="size-8 text-glow" />
           <p className="text-sm leading-7 text-muted-foreground">
-            هنوز چیزی یادم نمانده. کمی که با هم حرف بزنیم، چیزهای مهمی که از خودت می‌گویی اینجا جمع می‌شوند.
+            هنوز چیزی یادم نمانده. کمی که با هم حرف بزنیم، چیزهای مهمی که از خودت می‌گویی اینجا جمع
+            می‌شوند.
           </p>
         </div>
       ) : (
         <>
           <ul className="flex flex-col gap-2">
             {items.map((item, index) => (
-              <li key={index} className="flex gap-3 rounded-2xl border border-border bg-card/60 p-3.5 text-sm leading-7">
+              <li
+                key={index}
+                className="flex gap-3 rounded-2xl border border-border bg-card/60 p-3.5 text-sm leading-7"
+              >
                 <span className="mt-2.5 size-1.5 shrink-0 rounded-full bg-glow" />
                 <span dir="auto">{item}</span>
               </li>
             ))}
           </ul>
           {memory.data?.updatedAt && (
-            <p className="text-center text-[11px] text-muted-foreground">آخرین به‌روزرسانی: {when(memory.data.updatedAt)}</p>
+            <p className="text-center text-[11px] text-muted-foreground">
+              آخرین به‌روزرسانی: {when(memory.data.updatedAt)}
+            </p>
           )}
           <Confirm
             title="حافظه پاک شود؟"
@@ -394,7 +492,10 @@ function MemoryView({ enabled }: { enabled: boolean }) {
               }
             }}
             trigger={
-              <Button variant="ghost" className="gap-2 self-center rounded-xl text-xs text-muted-foreground">
+              <Button
+                variant="ghost"
+                className="gap-2 self-center rounded-xl text-xs text-muted-foreground"
+              >
                 <Trash2 className="size-3.5" /> پاک کردن حافظه
               </Button>
             }

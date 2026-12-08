@@ -132,7 +132,11 @@
   --google-border: #8e918f;
   --google-text: #e3e3e3;
   --gradient-ambient:
-    radial-gradient(65% 50% at 50% 24%, color-mix(in oklab, var(--glow) 20%, transparent), transparent 72%),
+    radial-gradient(
+      65% 50% at 50% 24%,
+      color-mix(in oklab, var(--glow) 20%, transparent),
+      transparent 72%
+    ),
     radial-gradient(45% 38% at 85% 82%, oklch(0.72 0.09 215 / 12%), transparent 70%),
     radial-gradient(40% 34% at 12% 76%, oklch(0.75 0.08 195 / 10%), transparent 70%);
   --shadow-glow: 0 0 56px -8px color-mix(in oklab, var(--glow) 55%, transparent);
@@ -151,10 +155,18 @@
   --sidebar-ring: var(--glow);
 }
 
-[data-persona="nazanin"] { --glow: oklch(0.78 0.13 12); }
-[data-persona="taraneh"] { --glow: oklch(0.84 0.14 78); }
-[data-persona="arash"] { --glow: oklch(0.8 0.11 188); }
-[data-persona="kian"] { --glow: oklch(0.76 0.14 248); }
+[data-persona="nazanin"] {
+  --glow: oklch(0.78 0.13 12);
+}
+[data-persona="taraneh"] {
+  --glow: oklch(0.84 0.14 78);
+}
+[data-persona="arash"] {
+  --glow: oklch(0.8 0.11 188);
+}
+[data-persona="kian"] {
+  --glow: oklch(0.76 0.14 248);
+}
 
 /* Tokens derived from --glow must be re-declared where the persona sets it. */
 [data-persona] {
@@ -163,7 +175,11 @@
   --ring: var(--glow);
   --sidebar-primary: var(--glow);
   --gradient-ambient:
-    radial-gradient(65% 50% at 50% 24%, color-mix(in oklab, var(--glow) 20%, transparent), transparent 72%),
+    radial-gradient(
+      65% 50% at 50% 24%,
+      color-mix(in oklab, var(--glow) 20%, transparent),
+      transparent 72%
+    ),
     radial-gradient(45% 38% at 85% 82%, oklch(0.72 0.09 215 / 12%), transparent 70%),
     radial-gradient(40% 34% at 12% 76%, oklch(0.75 0.08 195 / 10%), transparent 70%);
   --shadow-glow: 0 0 56px -8px color-mix(in oklab, var(--glow) 55%, transparent);
@@ -215,28 +231,60 @@
 }
 
 @keyframes halo-breathe {
-  0%, 100% { transform: scale(1); opacity: 0.55; }
-  50% { transform: scale(1.06); opacity: 0.9; }
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
 }
 
 @keyframes halo-ripple {
-  0% { transform: scale(0.92); opacity: 0.7; }
-  100% { transform: scale(1.35); opacity: 0; }
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
 }
 
 @keyframes think-dot {
-  0%, 100% { opacity: 0.25; transform: translateY(0); }
-  50% { opacity: 1; transform: translateY(-4px); }
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
 }
 
 @keyframes wave-pulse {
-  0%, 100% { transform: scaleY(0.35); opacity: 0.45; }
-  50% { transform: scaleY(1); opacity: 1; }
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 @keyframes robot-float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-6px); }
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
 }
 
 .face-part {
@@ -246,7 +294,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .face-part { transition: none; }
+  .face-part {
+    transition: none;
+  }
 }
 
 /* Persona picker: a compact articulated chrome robot, animated entirely in SVG/CSS. */
@@ -287,35 +337,82 @@
   transform-origin: center;
   animation: persona-robot-shadow 4.2s ease-in-out infinite;
 }
-.persona-robot-taraneh { --robot-blink-delay: -1.4s; }
-.persona-robot-arash { --robot-blink-delay: -2.8s; }
-.persona-robot-kian { --robot-blink-delay: -4.1s; }
-.persona-card:hover .persona-robot-head { transform: rotate(-3deg) translateY(-2px); }
+.persona-robot-taraneh {
+  --robot-blink-delay: -1.4s;
+}
+.persona-robot-arash {
+  --robot-blink-delay: -2.8s;
+}
+.persona-robot-kian {
+  --robot-blink-delay: -4.1s;
+}
+.persona-card:hover .persona-robot-head {
+  transform: rotate(-3deg) translateY(-2px);
+}
 
 @keyframes persona-robot-float {
-  0%, 100% { transform: translateY(1px); }
-  50% { transform: translateY(-5px); }
+  0%,
+  100% {
+    transform: translateY(1px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
 }
 @keyframes persona-robot-head {
-  0%, 100% { transform: rotate(-1.5deg); }
-  45% { transform: rotate(2deg); }
-  70% { transform: rotate(0); }
+  0%,
+  100% {
+    transform: rotate(-1.5deg);
+  }
+  45% {
+    transform: rotate(2deg);
+  }
+  70% {
+    transform: rotate(0);
+  }
 }
 @keyframes persona-robot-blink {
-  0%, 43%, 47%, 82%, 86%, 100% { transform: scaleY(1); }
-  45%, 84% { transform: scaleY(0.08); }
+  0%,
+  43%,
+  47%,
+  82%,
+  86%,
+  100% {
+    transform: scaleY(1);
+  }
+  45%,
+  84% {
+    transform: scaleY(0.08);
+  }
 }
 @keyframes persona-robot-wave {
-  0%, 100% { transform: rotate(0); }
-  50% { transform: rotate(12deg) translateY(-2px); }
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  50% {
+    transform: rotate(12deg) translateY(-2px);
+  }
 }
 @keyframes persona-robot-core {
-  0%, 100% { opacity: 0.72; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 @keyframes persona-robot-shadow {
-  0%, 100% { transform: scaleX(1); opacity: 0.7; }
-  50% { transform: scaleX(0.88); opacity: 0.48; }
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scaleX(0.88);
+    opacity: 0.48;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -324,14 +421,28 @@
   .persona-robot-eyes,
   .persona-robot-arm,
   .persona-robot-core,
-  .persona-robot-shadow { animation: none; }
+  .persona-robot-shadow {
+    animation: none;
+  }
 }
 
 @utility bg-landing-aurora {
   background-image:
-    radial-gradient(55% 40% at 50% 32%, color-mix(in oklab, var(--glow) 20%, transparent), transparent 70%),
-    radial-gradient(40% 30% at 85% 90%, color-mix(in oklab, var(--glow) 10%, transparent), transparent 70%),
-    radial-gradient(35% 28% at 10% 75%, color-mix(in oklab, var(--glow) 8%, transparent), transparent 70%);
+    radial-gradient(
+      55% 40% at 50% 32%,
+      color-mix(in oklab, var(--glow) 20%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      40% 30% at 85% 90%,
+      color-mix(in oklab, var(--glow) 10%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      35% 28% at 10% 75%,
+      color-mix(in oklab, var(--glow) 8%, transparent),
+      transparent 70%
+    );
 }
 
 @utility bg-landing-grid {
@@ -343,14 +454,25 @@
 }
 
 @keyframes logo-orbit {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes logo-blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  95% { transform: scaleY(0.1); }
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [style*="logo-orbit"], [style*="logo-blink"] { animation: none !important; }
+  [style*="logo-orbit"],
+  [style*="logo-blink"] {
+    animation: none !important;
+  }
 }

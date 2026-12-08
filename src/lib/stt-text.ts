@@ -1,7 +1,14 @@
 // Client-safe helpers for speech-to-text results.
 
 /** Phrases speech-to-text models invent on silence or noise (subtitle credits, "thanks for watching"). */
-const HALLUCINATIONS = [/زیرنویس/, /amara/i, /subtitle/i, /تماشا\s*(کردید|کنید)/, /^\s*(\.|…|،)+\s*$/, /^\s*(music|موسیقی)\s*$/i];
+const HALLUCINATIONS = [
+  /زیرنویس/,
+  /amara/i,
+  /subtitle/i,
+  /تماشا\s*(کردید|کنید)/,
+  /^\s*(\.|…|،)+\s*$/,
+  /^\s*(music|موسیقی)\s*$/i,
+];
 
 /** Tidy a transcript; returns "" when it is empty or a known silence hallucination. */
 export function cleanTranscript(raw: string | null | undefined): string {
@@ -20,7 +27,13 @@ export function cleanTranscript(raw: string | null | undefined): string {
 
 /** The recording format this device can produce, best first (Android/Chrome: webm, iPhone: mp4). */
 export function pickRecordingMime(isSupported: (mime: string) => boolean): string {
-  for (const mime of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/aac"]) {
+  for (const mime of [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+    "audio/aac",
+  ]) {
     if (isSupported(mime)) return mime;
   }
   return "";

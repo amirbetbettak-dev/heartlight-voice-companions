@@ -23,7 +23,9 @@ type WorkerSocket = Socket & { accept(): void };
 declare const WebSocketPair: unknown;
 
 function randomHex(bytes: number) {
-  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 function escapeXml(text: string) {
@@ -45,7 +47,10 @@ async function openSocket(signal: AbortSignal): Promise<Socket> {
 
   // Published app (Worker runtime): outbound WebSockets are opened with fetch + Upgrade.
   if (typeof WebSocketPair !== "undefined") {
-    const response = await fetch(`https://${ENDPOINT}?${query}`, { headers: { ...headers, Upgrade: "websocket" }, signal });
+    const response = await fetch(`https://${ENDPOINT}?${query}`, {
+      headers: { ...headers, Upgrade: "websocket" },
+      signal,
+    });
     const socket = (response as Response & { webSocket?: WorkerSocket | null }).webSocket;
     if (!socket) throw new TtsError(`Voice service refused the connection (${response.status})`);
     socket.accept();
@@ -59,8 +64,14 @@ async function openSocket(signal: AbortSignal): Promise<Socket> {
   socket.binaryType = "arraybuffer";
   await new Promise<void>((resolve, reject) => {
     socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new TtsError("Voice service connection failed")), { once: true });
-    signal.addEventListener("abort", () => reject(new TtsError("Voice service timed out")), { once: true });
+    socket.addEventListener(
+      "error",
+      () => reject(new TtsError("Voice service connection failed")),
+      { once: true },
+    );
+    signal.addEventListener("abort", () => reject(new TtsError("Voice service timed out")), {
+      once: true,
+    });
   });
   return socket as unknown as Socket;
 }
@@ -108,7 +119,11 @@ export async function synthesizeSpeech(text: string, voice: EdgeVoice): Promise<
       });
       open.addEventListener("close", () => reject(new TtsError("Voice service closed early")));
       open.addEventListener("error", () => reject(new TtsError("Voice service failed")));
-      controller.signal.addEventListener("abort", () => reject(new TtsError("Voice service timed out")), { once: true });
+      controller.signal.addEventListener(
+        "abort",
+        () => reject(new TtsError("Voice service timed out")),
+        { once: true },
+      );
     });
 
     const timestamp = new Date().toUTCString();
